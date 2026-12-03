@@ -26,14 +26,6 @@ if [[ -f "$PORT_FILE" ]]; then
     exit 0
 fi
 
-# --- Back up the database (keep last 5 copies) ---
-if [[ -f kavach.db ]]; then
-    TODAY=$(date +%Y-%m-%d)
-    cp kavach.db "kavach.db.backup-$TODAY"
-    # Prune: keep only the 5 most recent backup files
-    ls -t kavach.db.backup-* 2>/dev/null | tail -n +6 | xargs -r rm --
-fi
-
 # --- Start the application in the background ---
 echo "Starting Kavach..."
 java -jar "$JAR" &

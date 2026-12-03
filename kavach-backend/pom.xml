@@ -352,7 +352,7 @@
 
                                         <!-- JVM tuning passed through to the bundled JRE -->
                                         <argument>--java-options</argument>
-                                        <argument>-Xmx256m</argument>
+                                        <argument>-Xmx512m</argument>
 
                                         <!-- sqlite-jdbc loads a native library. On JDK 24+ that
                                              prints a "restricted method" warning (JEP 472) to the

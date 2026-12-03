@@ -13,13 +13,6 @@ if exist "%PORT_FILE%" (
     exit /b 0
 )
 
-:: --- Back up the database (keep last 5 copies) ---
-if exist kavach.db (
-    set TODAY=%DATE:~10,4%-%DATE:~4,2%-%DATE:~7,2%
-    copy /y kavach.db "kavach.db.backup-%TODAY%" >nul
-    call :prune_backups
-)
-
 :: --- Start the application in a new window ---
 echo Starting Kavach...
 start "Kavach" java -jar "%JAR%"
@@ -43,11 +36,3 @@ echo Kavach is ready on port %PORT%.
 start "" "http://127.0.0.1:%PORT%"
 exit /b 0
 
-:prune_backups
-:: Delete all but the 5 most recent backups
-set /a COUNT=0
-for /f "delims=" %%F in ('dir /b /o-d kavach.db.backup-* 2^>nul') do (
-    set /a COUNT+=1
-    if !COUNT! GTR 5 del "%%F"
-)
-exit /b 0
