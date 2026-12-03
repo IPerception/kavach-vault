@@ -115,9 +115,26 @@ public class AuthService {
             List<Credential> credentials = credentialRepository.findAllByUser(user);
             for (Credential credential : credentials) {
                 byte[] dek = encryptionService.decrypt(credential.getDekEncrypted(), oldMasterKey);
-                credential.setDekEncrypted(encryptionService.encrypt(dek, newMasterKey));
+                try {
+                    credential.setDekEncrypted(encryptionService.encrypt(dek, newMasterKey));
+                } finally {
+                    Arrays.fill(dek, (byte) 0);
+                }
             }
             credentialRepository.saveAll(credentials);
+
+            // The TOTP secret is encrypted directly under the master key (TotpService), so it
+            // must be re-wrapped too, or every reveal fails to decrypt it after the change.
+            // Every value encrypted under the master key has to be re-wrapped here.
+            byte[] totpEncrypted = user.getTotpSecretEncrypted();
+            if (totpEncrypted != null) {
+                byte[] totpSecret = encryptionService.decrypt(totpEncrypted, oldMasterKey);
+                try {
+                    user.setTotpSecretEncrypted(encryptionService.encrypt(totpSecret, newMasterKey));
+                } finally {
+                    Arrays.fill(totpSecret, (byte) 0);
+                }
+            }
 
             user.setMasterPasswordHash(passwordEncoder.encode(request.getNewPassword()));
             user.setPbkdf2Salt(newSalt);
