@@ -45,7 +45,7 @@ graph TB
 
     subgraph Storage["Local Storage (on disk)"]
         SQLite["SQLite — kavach.db\nvault_user · credential\naudit_log · app_config"]
-        Backups["Auto-backups\nkavach.db.backup-{date}\n(last 5 kept)"]
+        Backups["Backups at the chosen destination\nkavach-backup-{timestamp}.db\n(VACUUM INTO, newest 5 kept)"]
     end
 
     SMTP["SMTP Server\n(External)"]

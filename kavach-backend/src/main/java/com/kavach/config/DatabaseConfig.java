@@ -32,21 +32,21 @@ public class DatabaseConfig {
      *   access and improves throughput for a local app that may have multiple
      *   open connections (e.g., app + Liquibase startup).
      *
-     * foreign_keys=ON:
-     *   SQLite does NOT enforce foreign key constraints by default (for backwards
-     *   compatibility). This PRAGMA enables enforcement so that referential integrity
-     *   violations (e.g., inserting a credential with a non-existent user_id) are
-     *   caught at the database level, not just application level.
+     * foreign_keys=ON and secure_delete=ON (set via data-source properties):
+     *   foreign_keys enforces referential integrity; secure_delete overwrites deleted
+     *   content (e.g. wrapped DEKs) with zeros so it cannot be recovered from free pages.
      *
-     * With HikariCP pool-size=1, one connection handles all DB access, so running
-     * these PRAGMAs once at startup on that single connection is sufficient.
+     * foreign_keys and secure_delete are per-connection, so they are NOT set here: they are
+     * passed as Hikari data-source-properties (application.properties) and sqlite-jdbc
+     * applies them to every new connection. Hikari replaces the connection after
+     * maxLifetime (30 min), which previously dropped foreign_keys. Only journal_mode=WAL,
+     * which is persistent in the database file, is applied here.
      */
     @PostConstruct
     public void applyPragmas() throws SQLException {
         try (Connection conn = dataSource.getConnection();
              Statement stmt = conn.createStatement()) {
             stmt.execute("PRAGMA journal_mode=WAL");
-            stmt.execute("PRAGMA foreign_keys=ON");
         }
     }
 }

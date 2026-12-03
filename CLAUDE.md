@@ -41,7 +41,8 @@ build (see the comment in `kavach-frontend/pom.xml`).
 
 CI (`.github/workflows/ci.yml`) runs `mvn -B clean verify` on every PR and push to `main`.
 
-The launcher script (`start.bat` / `start.sh`) tries ports 8080 → 8090 → 8100 on conflict and auto-backs up `kavach.db` on startup (retains last 5 copies).
+The app tries ports 8080 -> 8090 -> 8100 on conflict (`PortSelector`) and writes the chosen
+URL to a port file that the launcher scripts (`start.bat` / `start.sh`) read. The app also backs up `kavach.db` (SQLite `VACUUM INTO`, newest 5 kept) to the user-chosen destination on startup and on "Back up now"; the launchers do no backup.
 
 ## Contributing Workflow
 
@@ -330,7 +331,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Encrypted documents (PDFs and images) -- NEXT, design not started
+### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A (storage and backup hardening) in progress
 Owner request 2026-11-25: store documents in the vault in encrypted form and render them
 inside Kavach; mostly PDFs and image files. Large feature: start with the
 software-architect agent. Open questions for the design: storage (BLOBs in kavach.db vs

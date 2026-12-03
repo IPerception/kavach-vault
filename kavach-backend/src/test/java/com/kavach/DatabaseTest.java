@@ -1,5 +1,6 @@
 package com.kavach;
 
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -43,6 +44,31 @@ class DatabaseTest {
              ResultSet rs = stmt.executeQuery("PRAGMA foreign_keys")) {
             assertThat(rs.next()).isTrue();
             assertThat(rs.getInt(1)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void perConnectionPragmasSurviveConnectionReplacement() throws Exception {
+        HikariDataSource hikari = dataSource.unwrap(HikariDataSource.class);
+        org.sqlite.SQLiteConnection first;
+        try (Connection conn = hikari.getConnection()) {
+            first = conn.unwrap(org.sqlite.SQLiteConnection.class);
+        }
+
+        // Hikari does this when maxLifetime elapses.
+        hikari.getHikariPoolMXBean().softEvictConnections();
+
+        try (Connection conn = hikari.getConnection();
+             Statement stmt = conn.createStatement()) {
+            assertThat(conn.unwrap(org.sqlite.SQLiteConnection.class)).isNotSameAs(first);
+            try (ResultSet rs = stmt.executeQuery("PRAGMA foreign_keys")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
+            try (ResultSet rs = stmt.executeQuery("PRAGMA secure_delete")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(1);
+            }
         }
     }
 }
