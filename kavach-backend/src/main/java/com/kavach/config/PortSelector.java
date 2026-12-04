@@ -25,12 +25,25 @@ import java.nio.file.StandardOpenOption;
 public class PortSelector implements WebServerFactoryCustomizer<ConfigurableWebServerFactory> {
 
     private static final Logger log = LoggerFactory.getLogger(PortSelector.class);
-    private static final int[] CANDIDATES = {8080, 8090, 8100};
+    static final int[] CANDIDATES = {8080, 8090, 8100};
     static final String PORT_FILE = "kavach.port";
+
+    private final int[] candidates;
+    private final Path portFile;
+
+    public PortSelector() {
+        this(CANDIDATES, Path.of(PORT_FILE));
+    }
+
+    /** For tests: probe these ports and write this file, so a running Kavach cannot interfere. */
+    PortSelector(int[] candidates, Path portFile) {
+        this.candidates = candidates.clone();
+        this.portFile = portFile;
+    }
 
     @Override
     public void customize(ConfigurableWebServerFactory factory) {
-        for (int port : CANDIDATES) {
+        for (int port : candidates) {
             if (isAvailable(port)) {
                 factory.setPort(port);
                 factory.setAddress(InetAddress.getLoopbackAddress());
@@ -60,13 +73,12 @@ public class PortSelector implements WebServerFactoryCustomizer<ConfigurableWebS
         try {
             String scheme = "true".equals(System.getProperty("server.ssl.enabled")) ? "https" : "http";
             String url = scheme + "://127.0.0.1:" + port;
-            Path portFile = Path.of(PORT_FILE);
             Files.writeString(portFile, url,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             portFile.toFile().deleteOnExit();
             log.info("Kavach URL: {}", url);
         } catch (IOException e) {
-            log.warn("Could not write {}: {}", PORT_FILE, e.getMessage());
+            log.warn("Could not write {}: {}", portFile, e.getMessage());
         }
     }
 }
