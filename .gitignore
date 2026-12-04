@@ -19,6 +19,10 @@ kavach-frontend/dist/
 # Copied from node_modules/pdfjs-dist by scripts/copy-pdfjs-assets.mjs
 kavach-frontend/public/pdfjs/
 kavach-frontend/coverage/
+# Playwright run output (npm run screenshots)
+kavach-frontend/test-results/
+kavach-frontend/playwright-report/
+kavach-frontend/blob-report/
 kavach-frontend/**/*.tsbuildinfo
 
 # Runtime files - generated on every start, not source
