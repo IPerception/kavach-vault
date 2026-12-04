@@ -225,7 +225,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.4.0**.
+Current release: **v1.4.1**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -314,6 +314,26 @@ Known gap: the setup wizard was not checked visually before release (covered by
 SetupWizard.test); check it with a throwaway DB
 (`--spring.datasource.url=jdbc:sqlite:C:/temp/x.db`).
 
+### Released in v1.4.1
+
+Maintenance and security release; no new features. Groundwork for encrypted documents.
+
+- **Backups hardened** (#60) -- SQLite `VACUUM INTO` (consistent with un-checkpointed WAL),
+  written as `.part` and renamed; the newest 5 `kavach-backup-*.db` are kept in the
+  destination. **On upgrade the first backup deletes older `kavach-backup-*.db` beyond the
+  newest 5** (other files are never touched). The launchers no longer back up (they copied
+  the wrong path). `foreign_keys` and `secure_delete` now apply to every DB connection
+  (`foreign_keys` was lost when Hikari replaced the connection after 30 min). Uploads capped
+  at 50 MB and kept in memory; packaged heap raised to `-Xmx512m`.
+- **TOTP reveals failed after a master-password change** (#61) -- the TOTP secret is
+  encrypted under the master key but was not re-wrapped; broken since v1.2.0. Guarded by a
+  real-crypto test.
+- **CSV import never worked in a packaged build** (#62) -- the axios client forced
+  `Content-Type: application/json`, turning file uploads into `{}` (415); broken since
+  v1.3.0. Guarded by a test that runs the real axios pipeline.
+- **Locking now revokes the session token** (#63) -- the JWT carries a per-unlock session id;
+  lock, logout and restart end it at once, and a new login ends earlier sessions.
+
 ## Planned Features (in priority order)
 
 ### UI conventions (from the v1.4.0 redesign)
@@ -332,7 +352,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A (storage and backup hardening) in progress
+### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A shipped in v1.4.1 (#60); PRs B (backend) and C (frontend) built, awaiting the owner's manual test
 Owner request 2026-11-25: store documents in the vault in encrypted form and render them
 inside Kavach; mostly PDFs and image files. Large feature: start with the
 software-architect agent. Open questions for the design: storage (BLOBs in kavach.db vs
