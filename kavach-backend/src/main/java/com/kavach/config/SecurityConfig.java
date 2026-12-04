@@ -3,6 +3,7 @@ package com.kavach.config;
 import tools.jackson.databind.ObjectMapper;
 import com.kavach.auth.JwtAuthFilter;
 import com.kavach.auth.JwtService;
+import com.kavach.crypto.SessionKeyStore;
 import com.kavach.auth.RateLimitFilter;
 import com.kavach.auth.SecurityHeadersFilter;
 import io.jsonwebtoken.security.Keys;
@@ -53,8 +54,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    public JwtAuthFilter jwtAuthFilter(JwtService jwtService) {
-        return new JwtAuthFilter(jwtService);
+    public JwtAuthFilter jwtAuthFilter(JwtService jwtService, SessionKeyStore sessionKeyStore) {
+        return new JwtAuthFilter(jwtService, sessionKeyStore);
     }
 
     @Bean

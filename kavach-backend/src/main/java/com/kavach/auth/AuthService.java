@@ -78,7 +78,7 @@ public class AuthService {
 
         byte[] keyBytes = keyDerivationService.deriveKey(request.getPassword(), user.getPbkdf2Salt());
         try {
-            sessionKeyStore.storeKey(new SecretKeySpec(keyBytes, "AES"));
+            sessionKeyStore.startSession(new SecretKeySpec(keyBytes, "AES"));
         } finally {
             Arrays.fill(keyBytes, (byte) 0);
         }

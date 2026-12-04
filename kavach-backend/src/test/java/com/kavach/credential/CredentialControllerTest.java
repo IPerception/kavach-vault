@@ -60,7 +60,7 @@ class CredentialControllerTest {
                 .andExpect(status().isOk());
 
         // Generate token directly — avoids parsing the Set-Cookie header in tests
-        jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice"));
+        jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice", sessionKeyStore.getSessionId()));
     }
 
     @Test
