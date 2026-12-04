@@ -1,13 +1,35 @@
 # Kavach
 
 **Kavach** (कवच, Sanskrit for *shield*) is a local-first personal password manager.
-All data stays on your machine — no cloud, no external services except optional SMTP for OTP delivery.
+All data stays on your machine: no cloud and no account. Kavach contacts GitHub only when you
+click "Check for updates", and HaveIBeenPwned only when you run a breach check.
+
+![Kavach vault dashboard, dark mode](docs/assets/screenshots/dashboard-dark.png)
+
+- **Passwords and secure notes** with tags, favourites, search and a password generator.
+- **Encrypted documents**: keep PDFs and images (PNG, JPEG, GIF, WebP) in the vault and view
+  them inside Kavach.
+- **A second factor for every secret**: revealing a password or opening a document needs a code
+  from your authenticator app.
+- **Password health**: weak and old passwords, plus a k-anonymity breach check.
+- **Backups** to a folder you choose, on every startup or on demand.
+- Light and dark mode, auto-lock after 10 minutes, CSV import from Chrome, LastPass and Bitwarden.
+
+More in [Screenshots](#screenshots).
 
 ---
 
 ## Running the app
 
-**Option 1 — Native installer (recommended)**
+**Download a release**
+
+[Releases](https://github.com/IPerception/kavach-vault/releases/latest) have
+`Kavach-vX.Y.Z-windows-x64.zip` (bundles its own Java; unzip and run `Kavach.exe`) and
+`kavach-vX.Y.Z.jar` (needs Java 25: `java -jar kavach-vX.Y.Z.jar`). `Kavach.exe` is not yet
+code-signed, so Windows Smart App Control may block it when the zip comes from a browser
+download; the jar is not affected.
+
+**Option 1 — Native installer (build it yourself)**
 
 Build the self-contained app-image (bundles its own JRE; no Java required on the machine).
 Bundled runtime: Eclipse Temurin 25 (OpenJDK, free for personal and commercial use). The exact patch version is listed in each release's notes.
@@ -47,6 +69,24 @@ cd kavach-frontend && npm run dev
 
 ---
 
+## Screenshots
+
+All screenshots use a demo vault with made-up data.
+
+| | |
+|---|---|
+| ![Lock screen](docs/assets/screenshots/lock-screen.png) | ![Vault dashboard, light mode](docs/assets/screenshots/dashboard-light.png) |
+| Lock screen | Vault, light mode |
+| ![Revealing a password needs an authenticator code](docs/assets/screenshots/password-reveal.png) | ![Password health](docs/assets/screenshots/health.png) |
+| Revealing a password (after an authenticator code) | Password health |
+| ![Encrypted documents](docs/assets/screenshots/documents.png) | ![PDF viewer](docs/assets/screenshots/document-viewer.png) |
+| Encrypted documents | Viewing a PDF inside Kavach |
+
+They are generated, not hand-made: `cd kavach-frontend && npm run screenshots` starts the built
+jar on a throwaway vault, fills it with demo data and captures each screen with Playwright.
+
+---
+
 ## Data storage
 
 The database and config live in `~/.kavach/` (created on first launch):
@@ -57,12 +97,18 @@ The database and config live in `~/.kavach/` (created on first launch):
 | macOS    | `~/.kavach/kavach.db`             |
 | Linux    | `~/.kavach/kavach.db`             |
 
-The database is backed up automatically on each startup (last 5 copies kept).
+Encrypted documents are stored beside the database in `~/.kavach/documents/` as `.kvdoc` files.
 
 ### Backups
 
-For a full backup of `~/.kavach` (database, WAL files, TLS keystore), close Kavach and run
-`scripts/backup-kavach.ps1` in PowerShell. It writes a verified, timestamped zip to
+Choose a folder in **Settings > Backup destination**. Kavach then backs up on every startup
+and whenever you click **Back up now**: a consistent copy of the database (newest 5 kept) and
+the encrypted document files. Everything in the folder stays encrypted. To restore, see
+[docs/BACKUP.md](docs/BACKUP.md).
+
+For a manual snapshot of the files directly in `~/.kavach` (database, WAL files, TLS keystore),
+close Kavach and run `scripts/backup-kavach.ps1` in PowerShell. It does not include the
+`documents/` folder, so use the in-app backup for documents. It writes a verified, timestamped zip to
 `~\KavachBackups` by default and keeps the newest 10 (`-Destination` and `-Keep` override
 this). It refuses to run while Kavach is open. The zip contains TLS key material, so keep
 the destination private.
@@ -94,6 +140,7 @@ If forgotten, vault data is unrecoverable.
 | Native app-image            | `mvn clean install -P native-installer` |
 | Backend tests               | `mvn test -pl kavach-backend`           |
 | Frontend tests              | `cd kavach-frontend && npm test`        |
+| README screenshots          | `cd kavach-frontend && npm run screenshots` (after `mvn clean package`) |
 | Swagger UI (dev only)       | `https://localhost:8080/swagger-ui.html` |
 
 ---
@@ -102,10 +149,13 @@ If forgotten, vault data is unrecoverable.
 
 - Passwords are encrypted with AES-256-GCM using a per-credential key (DEK).
 - The master key lives in memory only and is zeroed on logout, lock, or shutdown.
-- Revealing a saved password requires a TOTP code from your authenticator app.
+- Revealing a saved password, or opening or downloading a document, requires a TOTP code from
+  your authenticator app. Each code works once.
+- Documents are encrypted with their own key, like passwords. The viewer renders them in
+  memory; a decrypted copy reaches disk only when you choose **Download**.
 - The vault auto-locks after 10 minutes of inactivity.
 
-See `docs/ARCHITECTURE.md` and `docs/ENCRYPTION.md` for full technical details.
+See `docs/ARCHITECTURE.md`, `docs/ENCRYPTION.md` and `docs/BACKUP.md` for full technical details.
 
 ## Licence
 

@@ -33,6 +33,11 @@ cd kavach-frontend && npm test
 
 # Run a single frontend test file
 cd kavach-frontend && npx vitest run src/hooks/useOtpFlow.test.ts
+
+# Regenerate the README screenshots (Playwright; needs kavach-backend/target/kavach.jar and
+# Java 25 via KAVACH_JAVA_HOME or JAVA_HOME). Runs the jar on a throwaway vault in the OS temp
+# dir, seeded with demo data (kavach-frontend/e2e/support/seed.ts); never touches ~/.kavach.
+cd kavach-frontend && npm run screenshots
 ```
 
 The backend needs Java 25 (Spring Boot 4.1.3). The Maven build downloads Node v24.22.3 into
