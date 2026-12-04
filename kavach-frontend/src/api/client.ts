@@ -1,9 +1,12 @@
 import axios from 'axios'
 
+// No default Content-Type: axios sets application/json itself for object bodies, and leaves
+// FormData alone so the browser sends multipart with its boundary. A forced
+// 'application/json' default made axios convert FormData to JSON ({} for the file), so
+// document upload and CSV import failed with 415. See client.test.ts.
 const client = axios.create({
   baseURL: '/api',
   withCredentials: true,
-  headers: { 'Content-Type': 'application/json' },
 })
 
 client.interceptors.response.use(
