@@ -3,17 +3,19 @@
     Backs up the Kavach data directory to a timestamped, verified zip.
 
 .DESCRIPTION
-    Copies everything in the Kavach data directory (default: ~/.kavach) -
-    kavach.db plus any -wal/-shm files, the localhost TLS keystore
-    (kavach.p12, tls.key) and backup-destination.txt - into
-    kavach-backup-<yyyyMMdd-HHmmss>.zip in the destination folder.
+    Copies everything in the Kavach data directory (default: ~/.kavach),
+    subfolders included - kavach.db plus any -wal/-shm files, the encrypted
+    documents (documents\*.kvdoc, and documents\orphaned\ if present), the
+    localhost TLS keystore (kavach.p12, tls.key) and backup-destination.txt -
+    into kavach-backup-<yyyyMMdd-HHmmss>.zip in the destination folder.
 
     Safety rules:
       * Refuses to run while Kavach is running. The database uses SQLite WAL
         mode, so a copy taken while the app is writing can be inconsistent.
         Close Kavach (tray -> Exit, or close its console window) first.
-      * Writes MANIFEST.sha256 inside the zip, then re-opens the zip and
-        checks every file against it before reporting success.
+      * Writes MANIFEST.sha256 inside the zip (paths relative to the data
+        directory, with forward slashes), then re-opens the zip and checks
+        every file against it before reporting success.
       * Keeps the newest -Keep backups and deletes older ones made by
         this script. Nothing else in the destination is touched.
 
@@ -82,8 +84,23 @@ if (Test-FileLocked $db) {
     throw "kavach.db is in use. Close Kavach, then run the backup again."
 }
 
-$files = @(Get-ChildItem -LiteralPath $DataDir -File)
-$walFile = $files | Where-Object { $_.Name -eq 'kavach.db-wal' -and $_.Length -gt 0 }
+# Every file under $Dir as { File; Rel }, Rel being its path below $Dir with '/' separators.
+# Built from folder names while walking, not by trimming full paths: a data dir given in 8.3
+# short form (C:\Users\ABCDEF~1\...) comes back from Get-ChildItem in long form.
+function Get-TreeFiles {
+    param([string]$Dir, [string]$Prefix = '')
+    foreach ($item in Get-ChildItem -LiteralPath $Dir -Force) {
+        if ($item.PSIsContainer) {
+            Get-TreeFiles -Dir $item.FullName -Prefix "$Prefix$($item.Name)/"
+        } else {
+            [pscustomobject]@{ File = $item; Rel = "$Prefix$($item.Name)" }
+        }
+    }
+}
+
+# Recursive: encrypted documents live in documents\ (added in v1.5.0).
+$files = @(Get-TreeFiles -Dir $DataDir)
+$walFile = $files | Where-Object { $_.Rel -eq 'kavach.db-wal' -and $_.File.Length -gt 0 }
 if ($walFile) {
     # Not an error: the WAL holds committed data not yet merged into kavach.db.
     # It is backed up alongside the db and SQLite replays it on next open.
@@ -98,6 +115,12 @@ if ($Destination.TrimEnd('\').StartsWith($DataDir.TrimEnd('\'), [StringCompariso
     throw "Destination must not be inside the data directory."
 }
 
+# Entries are added one by one with '/' in their names. Compress-Archive and
+# ZipFile.CreateFromDirectory in Windows PowerShell 5.1 (.NET Framework) both write '\' for
+# files in subfolders, which unzip tools outside Windows treat as part of the file name.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
 # ---- stage, hash, zip -------------------------------------------------------
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $zipPath = Join-Path $Destination "kavach-backup-$stamp.zip"
@@ -106,25 +129,40 @@ $staging = Join-Path ([System.IO.Path]::GetTempPath()) "kavach-backup-$stamp"
 New-Item -ItemType Directory -Path $staging | Out-Null
 try {
     foreach ($f in $files) {
-        Copy-Item -LiteralPath $f.FullName -Destination $staging
+        $target = Join-Path $staging $f.Rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $f.File.FullName -Destination $target
     }
 
-    $manifest = foreach ($f in Get-ChildItem -LiteralPath $staging -File) {
-        $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
-        "$h  $($f.Name)"
+    $staged = @(Get-TreeFiles -Dir $staging)
+    $manifest = foreach ($f in $staged) {
+        $h = (Get-FileHash -LiteralPath $f.File.FullName -Algorithm SHA256).Hash
+        "$h  $($f.Rel)"
     }
     # ASCII so the manifest reads the same everywhere (file names are ASCII).
-    $manifest | Set-Content -LiteralPath (Join-Path $staging 'MANIFEST.sha256') -Encoding Ascii
+    $manifestPath = Join-Path $staging 'MANIFEST.sha256'
+    $manifest | Set-Content -LiteralPath $manifestPath -Encoding Ascii
 
-    Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zipPath
+    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+    try {
+        foreach ($f in $staged) {
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.File.FullName, $f.Rel)
+        }
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $manifestPath, 'MANIFEST.sha256')
+    } finally {
+        $zip.Dispose()
+    }
 
     # ---- verify: extract and compare every file against the manifest ----
     $verifyDir = "$staging-verify"
     try {
-        Expand-Archive -LiteralPath $zipPath -DestinationPath $verifyDir
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $verifyDir)
         foreach ($line in $manifest) {
             $expected, $name = $line -split '  ', 2
-            $actual = (Get-FileHash -LiteralPath (Join-Path $verifyDir $name) -Algorithm SHA256).Hash
+            $extracted = Join-Path $verifyDir ($name.Replace('/', '\'))
+            $actual = if (Test-Path -LiteralPath $extracted -PathType Leaf) {
+                (Get-FileHash -LiteralPath $extracted -Algorithm SHA256).Hash
+            }
             if ($actual -ne $expected) {
                 Remove-Item -LiteralPath $zipPath -Force
                 throw "Verification failed for $name - backup deleted."
@@ -138,7 +176,8 @@ try {
 }
 
 $sizeKb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
-Write-Host "Backup OK: $zipPath ($($files.Count) files, $sizeKb KB, verified)"
+$docCount = @($files | Where-Object { $_.Rel -like '*.kvdoc' }).Count
+Write-Host "Backup OK: $zipPath ($($files.Count) files, $docCount documents, $sizeKb KB, verified)"
 
 # ---- prune old backups ------------------------------------------------------
 if ($Keep -gt 0) {

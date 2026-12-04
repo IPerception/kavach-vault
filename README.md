@@ -106,10 +106,9 @@ and whenever you click **Back up now**: a consistent copy of the database (newes
 the encrypted document files. Everything in the folder stays encrypted. To restore, see
 [docs/BACKUP.md](docs/BACKUP.md).
 
-For a manual snapshot of the files directly in `~/.kavach` (database, WAL files, TLS keystore),
-close Kavach and run `scripts/backup-kavach.ps1` in PowerShell. It does not include the
-`documents/` folder, so use the in-app backup for documents. It writes a verified, timestamped zip to
-`~\KavachBackups` by default and keeps the newest 10 (`-Destination` and `-Keep` override
+For a manual snapshot of all of `~/.kavach` (database, WAL files, encrypted documents, TLS
+keystore), close Kavach and run `scripts/backup-kavach.ps1` in PowerShell. It writes a verified,
+timestamped zip to `~\KavachBackups` by default and keeps the newest 10 (`-Destination` and `-Keep` override
 this). It refuses to run while Kavach is open. The zip contains TLS key material, so keep
 the destination private.
 
