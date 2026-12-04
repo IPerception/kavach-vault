@@ -3,246 +3,261 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kavach -- Local-First Password Manager</title>
-  <meta name="description" content="Kavach is a local-first personal password manager. All your credentials stay on your machine, encrypted with AES-256-GCM. No cloud, no accounts, no subscriptions." />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            kavach: {
-              400: '#fbbf24',
-              500: '#f59e0b',
-              600: '#d97706',
-            }
-          }
-        }
-      }
-    }
-  </script>
+  <title>Kavach - local-first password manager</title>
+  <meta name="description" content="Kavach is a free, local-first password manager. Passwords, secure notes and documents are encrypted with AES-256-GCM and stay on your machine. No cloud, no accounts, no subscriptions." />
+  <meta name="theme-color" content="#0B0E13" />
+  <meta property="og:title" content="Kavach - local-first password manager" />
+  <meta property="og:description" content="Passwords, secure notes and documents, encrypted on your own machine. Every reveal needs your authenticator app." />
+  <meta property="og:image" content="https://iperception.github.io/kavach-vault/assets/screenshots/dashboard-dark.png" />
+  <link rel="icon" type="image/svg+xml" href="assets/brand/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png" />
+  <link rel="preload" href="assets/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/fraunces-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="assets/site.css" />
 </head>
-<body class="bg-zinc-950 text-zinc-100 antialiased">
+<body>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <!-- Nav -->
-  <nav class="border-b border-zinc-800 px-6 py-4">
-    <div class="mx-auto flex max-w-5xl items-center justify-between">
-      <div class="flex items-center gap-2">
-        <svg class="h-6 w-6 text-kavach-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
-        </svg>
-        <span class="text-lg font-bold tracking-tight">Kavach</span>
-        <span class="ml-1 text-sm text-zinc-500">कवच</span>
-      </div>
-      <a href="https://github.com/IPerception/kavach-vault"
-         target="_blank"
-         class="flex items-center gap-2 text-sm text-zinc-400 hover:text-zinc-100 transition-colors">
-        <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-          <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-        </svg>
-        View on GitHub
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="Kavach home">
+        <img src="assets/brand/favicon.svg" alt="" width="28" height="28" />
+        <span class="brand-name">Kavach</span>
+        <span class="brand-sub" lang="sa">&#2325;&#2357;&#2330;</span>
       </a>
+      <nav class="nav-links" aria-label="Page">
+        <a class="optional" href="#screenshots">Screenshots</a>
+        <a class="optional" href="#features">Features</a>
+        <a class="optional" href="#install">Install</a>
+        <a href="https://github.com/IPerception/kavach-vault">GitHub</a>
+      </nav>
     </div>
-  </nav>
+  </header>
 
-  <!-- Hero -->
-  <section class="px-6 py-24 text-center">
-    <div class="mx-auto max-w-3xl">
-      <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-kavach-500/30 bg-kavach-500/10 px-3 py-1 text-xs text-kavach-400">
-        Latest release available
-      </div>
-      <h1 class="mb-6 text-5xl font-bold tracking-tight">
-        Your passwords.<br />
-        <span class="text-kavach-400">Your machine. Only.</span>
-      </h1>
-      <p class="mb-10 text-lg text-zinc-400">
-        Kavach is a local-first personal password manager. All credentials are encrypted
-        with AES-256-GCM and stored on your device. No cloud. No accounts. No subscriptions.
-        No one else can access your data -- not even us.
-      </p>
-      <div class="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
-        <a href="https://github.com/IPerception/kavach-vault/releases/latest"
-           class="inline-flex items-center gap-2 rounded-lg bg-kavach-500 px-6 py-3 font-semibold text-zinc-950 hover:bg-kavach-400 transition-colors">
-          <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-          </svg>
-          Download for Windows
-        </a>
-        <a href="https://github.com/IPerception/kavach-vault/releases"
-           target="_blank"
-           class="inline-flex items-center gap-2 rounded-lg border border-zinc-700 px-6 py-3 font-semibold text-zinc-300 hover:border-zinc-500 hover:text-zinc-100 transition-colors">
-          All releases
-        </a>
-      </div>
-      <p class="mt-4 text-xs text-zinc-600">
-        Windows x64 &middot; No Java required &middot; Eclipse Temurin 25 bundled
-      </p>
-    </div>
-  </section>
+  <main id="main">
 
-  <!-- Features -->
-  <section class="border-t border-zinc-800 px-6 py-20">
-    <div class="mx-auto max-w-5xl">
-      <h2 class="mb-12 text-center text-2xl font-bold">Everything you need. Nothing you don't.</h2>
-      <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">AES-256-GCM Encryption</h3>
-          <p class="text-sm text-zinc-400">Every password is encrypted with a unique key. Your master password is never stored -- it derives the encryption key at login.</p>
+    <!-- Hero -->
+    <div class="hero">
+      <div class="wrap">
+        <span class="eyebrow">Free &amp; open source &middot; local-first</span>
+        <h1>Your passwords.<br /><span>Your machine. Only.</span></h1>
+        <p class="lede">
+          Kavach keeps your passwords, secure notes and documents encrypted on your own computer.
+          No cloud, no account, no subscription. Every reveal needs a code from your
+          authenticator app.
+        </p>
+        <div class="cta">
+          <a class="btn btn-primary" href="https://github.com/IPerception/kavach-vault/releases/latest">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>
+            Download for Windows
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/IPerception/kavach-vault/releases">All releases</a>
         </div>
+        <p class="fineprint">Windows x64 zip with Java bundled &middot; or the jar on any OS with Java 25</p>
 
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 8.25h3m-3 3h3m-3 3h3" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">TOTP-Protected Reveal</h3>
-          <p class="text-sm text-zinc-400">Reveal any saved password only after verifying with a 6-digit TOTP code from your authenticator app. Works with Google Authenticator and Authy.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Truly Local</h3>
-          <p class="text-sm text-zinc-400">Data never leaves your machine. No sync, no cloud, no remote servers. Your vault is a single SQLite file at ~/.kavach/kavach.db.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Full Audit Log</h3>
-          <p class="text-sm text-zinc-400">Every login, credential view, and change is recorded in a tamper-evident audit log so you always know what happened in your vault.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Password Health Report</h3>
-          <p class="text-sm text-zinc-400">Instantly see which passwords are weak, reused, or old so you know exactly where to focus your security hygiene.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Encrypted Export &amp; Import</h3>
-          <p class="text-sm text-zinc-400">Export your entire vault to an encrypted file for safekeeping or migration. Import it back on any machine running Kavach.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z" />
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Tags &amp; Favourites</h3>
-          <p class="text-sm text-zinc-400">Label credentials with custom tags and filter by them in one click. Star your most-used entries to pin them to the top of your vault.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Secure Notes</h3>
-          <p class="text-sm text-zinc-400">Store encrypted free-text notes -- API keys, recovery codes, SSH passphrases -- with the same OTP-protected reveal as passwords.</p>
-        </div>
-
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div class="mb-3 text-kavach-400">
-            <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
-            </svg>
-          </div>
-          <h3 class="mb-2 font-semibold">Password Generator</h3>
-          <p class="text-sm text-zinc-400">Generate strong passwords in four modes: Custom rules, PIN, Alphanumeric, or a memorable Passphrase from a 256-word list with zero bias.</p>
-        </div>
-
-      </div>
-    </div>
-  </section>
-
-  <!-- How to install -->
-  <section class="border-t border-zinc-800 px-6 py-20">
-    <div class="mx-auto max-w-3xl">
-      <h2 class="mb-12 text-center text-2xl font-bold">Up and running in minutes</h2>
-      <div class="space-y-8">
-        <div class="flex gap-6">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kavach-500/20 text-kavach-400 font-bold">1</div>
-          <div>
-            <h3 class="mb-1 font-semibold">Download and extract</h3>
-            <p class="text-sm text-zinc-400">Download <code class="rounded bg-zinc-800 px-1 py-0.5 text-kavach-400">Kavach-vX.Y.Z-windows-x64.zip</code> and extract it anywhere on your machine.</p>
-          </div>
-        </div>
-        <div class="flex gap-6">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kavach-500/20 text-kavach-400 font-bold">2</div>
-          <div>
-            <h3 class="mb-1 font-semibold">Run Kavach.exe</h3>
-            <p class="text-sm text-zinc-400">Double-click <code class="rounded bg-zinc-800 px-1 py-0.5 text-kavach-400">Kavach.exe</code>. Your browser opens automatically to the setup wizard. Create your master password and scan the QR code with your authenticator app.</p>
-          </div>
-        </div>
-        <div class="flex gap-6">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-kavach-500/20 text-kavach-400 font-bold">3</div>
-          <div>
-            <h3 class="mb-1 font-semibold">Start adding credentials</h3>
-            <p class="text-sm text-zinc-400">Your vault is ready. Add credentials, reveal passwords with TOTP verification, and check your password health report.</p>
-          </div>
+        <div class="shot">
+          <a href="assets/screenshots/dashboard-dark.png">
+            <img src="assets/screenshots/dashboard-dark.png" width="1280" height="800"
+                 alt="The Kavach vault: a sidebar with tags, a summary of items and favourites, and a list of saved logins with strength, tags and Reveal buttons." />
+          </a>
         </div>
       </div>
     </div>
-  </section>
 
-  <!-- Security note -->
-  <section class="border-t border-zinc-800 px-6 py-20">
-    <div class="mx-auto max-w-3xl text-center">
-      <h2 class="mb-4 text-2xl font-bold">Built on open standards</h2>
-      <p class="mb-8 text-zinc-400">
-        Kavach uses PBKDF2WithHmacSHA256 (600,000 iterations) to derive your master key,
-        AES-256-GCM for all encryption, and RFC 6238 TOTP for credential reveal. The source
-        code is open for review on GitHub. No proprietary algorithms, no hidden backdoors.
-      </p>
-      <a href="https://github.com/IPerception/kavach-vault"
-         target="_blank"
-         class="inline-flex items-center gap-2 text-sm text-kavach-400 hover:text-kavach-300 transition-colors">
-        Read the source code
-        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
-        </svg>
-      </a>
+    <!-- Screenshots -->
+    <section id="screenshots" aria-labelledby="shots-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="shots-title">See it in action</h2>
+          <p>All screenshots use a demo vault with made-up data. Click one for the full size.</p>
+        </div>
+        <div class="gallery">
+          <figure>
+            <a href="assets/screenshots/password-reveal.png"><img src="assets/screenshots/password-reveal.png" width="1280" height="800" loading="lazy" alt="A Reveal password dialog over the vault, showing a masked password with Show and Copy buttons and a 60 second timer." /></a>
+            <figcaption><b>Reveal with a code.</b> The password appears only after an authenticator code, and hides itself after 60 seconds.</figcaption>
+          </figure>
+          <figure>
+            <a href="assets/screenshots/document-viewer.png"><img src="assets/screenshots/document-viewer.png" width="1280" height="800" loading="lazy" alt="A sample lease agreement PDF open in the Kavach document viewer, with page and zoom controls." /></a>
+            <figcaption><b>Encrypted documents.</b> PDFs and images open inside Kavach, decrypted in memory.</figcaption>
+          </figure>
+          <figure>
+            <a href="assets/screenshots/documents.png"><img src="assets/screenshots/documents.png" width="1280" height="800" loading="lazy" alt="The Documents screen listing an insurance card image and a lease agreement PDF, each with Open and Download buttons." /></a>
+            <figcaption><b>Documents.</b> Keep ID cards, contracts and recovery sheets next to your passwords.</figcaption>
+          </figure>
+          <figure>
+            <a href="assets/screenshots/health.png"><img src="assets/screenshots/health.png" width="1280" height="800" loading="lazy" alt="The Password health screen: totals for weak, duplicate and stale passwords, and two weak passwords listed for attention." /></a>
+            <figcaption><b>Password health.</b> Weak, duplicate and old passwords, plus a breach check.</figcaption>
+          </figure>
+          <figure>
+            <a href="assets/screenshots/dashboard-light.png"><img src="assets/screenshots/dashboard-light.png" width="1280" height="800" loading="lazy" alt="The Kavach vault in light mode." /></a>
+            <figcaption><b>Light or dark.</b> One switch, remembered per browser.</figcaption>
+          </figure>
+          <figure>
+            <a href="assets/screenshots/lock-screen.png"><img src="assets/screenshots/lock-screen.png" width="1280" height="800" loading="lazy" alt="The Kavach lock screen with the gold shield banner, username and master password fields and an Unlock button." /></a>
+            <figcaption><b>Auto-lock.</b> The vault locks itself after 10 minutes idle.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="features-title">Everything you need. Nothing you don't.</h2>
+        </div>
+        <div class="features">
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg></div>
+            <h3>Encrypted documents <span class="tag">new</span></h3>
+            <p>Store PDFs and images (PNG, JPEG, GIF, WebP, up to 50 MB), each with its own key. View them inside Kavach; a decrypted copy reaches disk only if you choose Download.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" /></svg></div>
+            <h3>A code for every secret</h3>
+            <p>Revealing a password or note, and opening or downloading a document, needs a 6-digit code from your authenticator app. Each code works once.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg></div>
+            <h3>AES-256-GCM encryption</h3>
+            <p>Every password and document has its own key, wrapped by a key derived from your master password. The master password itself is never stored.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" /></svg></div>
+            <h3>Truly local</h3>
+            <p>Your vault is a SQLite file in your home folder. Kavach talks to the internet only when you click "Check for updates" or run a breach check.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z" /></svg></div>
+            <h3>Password health</h3>
+            <p>See weak, duplicate and old passwords at a glance. The breach check uses HaveIBeenPwned's k-anonymity range API, so your passwords never leave your machine.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" /></svg></div>
+            <h3>Automatic backups</h3>
+            <p>Pick a folder, such as a USB drive, and Kavach backs up on every start or when you ask: the newest 5 copies of the vault plus your documents, all still encrypted.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg></div>
+            <h3>Secure notes</h3>
+            <p>Recovery codes, Wi-Fi keys, SSH passphrases: free-text notes, encrypted like passwords and revealed the same way.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z" /><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z" /></svg></div>
+            <h3>Tags, favourites and search</h3>
+            <p>Tag anything, star what you use most, and find it with Ctrl+K. Press N for a new item from any screen.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" /></svg></div>
+            <h3>Password generator</h3>
+            <p>Four modes: custom rules, PIN, alphanumeric, or a memorable passphrase from a built-in word list, with a strength meter as you type.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg></div>
+            <h3>Import and export</h3>
+            <p>Bring your logins over from Chrome, LastPass or Bitwarden CSV files. Export the vault to an encrypted file you can import back later.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z" /></svg></div>
+            <h3>Audit log</h3>
+            <p>Logins and failed attempts, password reveals, changes, and every document upload, view and download are recorded so you can see what happened.</p>
+          </div>
+
+          <div class="card">
+            <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
+            <h3>Locks itself</h3>
+            <p>After 10 minutes idle the vault locks and the key is wiped from memory. Copied passwords are cleared from the clipboard after 30 seconds.</p>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- Install -->
+    <section id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="install-title">Up and running in minutes</h2>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div>
+              <h3>Download and extract</h3>
+              <p>Get <code>Kavach-vX.Y.Z-windows-x64.zip</code> from the <a href="https://github.com/IPerception/kavach-vault/releases/latest">latest release</a> and extract it anywhere. It includes its own Java runtime.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Run Kavach.exe</h3>
+              <p>Kavach starts in the background, with no window of its own. It listens only on your own machine (127.0.0.1).</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Open it in your browser</h3>
+              <p>Go to <code>https://localhost:8080</code>. The first time, your browser warns about the certificate, because Kavach makes its own for localhost: choose <b>Advanced</b>, then <b>Proceed</b>. If port 8080 is taken, Kavach uses 8090 or 8100.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div>
+              <h3>Create your vault</h3>
+              <p>Choose a username and master password, scan the QR code with your authenticator app (Google Authenticator, Authy or any TOTP app), and confirm with a code. Your vault is ready.</p>
+            </div>
+          </div>
+        </div>
+        <p class="note">
+          <b>Windows Smart App Control:</b> <code>Kavach.exe</code> is not code-signed yet, so Windows
+          may block it when the zip comes from a browser download. Right-click the zip, choose
+          Properties, tick <b>Unblock</b>, then extract. Or run the jar instead:
+          <code>java -jar kavach-vX.Y.Z.jar</code> (Java 25).
+        </p>
+      </div>
+    </section>
+
+    <!-- Security -->
+    <section aria-labelledby="security-title">
+      <div class="wrap security">
+        <div>
+          <h2 id="security-title">Built on open standards</h2>
+          <p>No proprietary algorithms and no hidden services. The source is open for anyone to review.</p>
+          <ul>
+            <li><span>PBKDF2-HMAC-SHA256 with 600,000 iterations turns your master password into the vault key.</span></li>
+            <li><span>AES-256-GCM for every password, note and document, each under its own key.</span></li>
+            <li><span>The vault key lives only in memory and is wiped on lock, logout and exit.</span></li>
+            <li><span>RFC 6238 one-time codes, each accepted once.</span></li>
+            <li><span>HTTPS even on localhost, and a strict Content Security Policy in the app.</span></li>
+          </ul>
+          <a href="https://github.com/IPerception/kavach-vault/blob/main/docs/ENCRYPTION.md">How the encryption works &rarr;</a>
+        </div>
+        <div class="banner">
+          <img src="assets/brand/kavach-banner.webp" width="1120" height="560" loading="lazy" alt="The Kavach gold shield and padlock emblem." />
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Kavach is free and open source under the MIT licence.</p>
+      <p>The Windows build bundles Eclipse Temurin 25 (OpenJDK). Fonts: IBM Plex and Fraunces (SIL Open Font License).</p>
+      <nav aria-label="Project links">
+        <a href="https://github.com/IPerception/kavach-vault">GitHub</a>
+        <a href="https://github.com/IPerception/kavach-vault/releases">Releases</a>
+        <a href="https://github.com/IPerception/kavach-vault/issues">Issues</a>
+      </nav>
     </div>
-  </section>
-
-  <!-- Footer -->
-  <footer class="border-t border-zinc-800 px-6 py-10 text-center text-sm text-zinc-600">
-    <p>Kavach is open source and free to use.</p>
-    <p class="mt-1">Bundled runtime: Eclipse Temurin 25 (OpenJDK &mdash; free for personal and commercial use).</p>
-    <p class="mt-3">
-      <a href="https://github.com/IPerception/kavach-vault" target="_blank" class="hover:text-zinc-400 transition-colors">GitHub</a>
-      &middot;
-      <a href="https://github.com/IPerception/kavach-vault/releases" target="_blank" class="hover:text-zinc-400 transition-colors">Releases</a>
-      &middot;
-      <a href="https://github.com/IPerception/kavach-vault/issues" target="_blank" class="hover:text-zinc-400 transition-colors">Issues</a>
-    </p>
   </footer>
-
 </body>
 </html>

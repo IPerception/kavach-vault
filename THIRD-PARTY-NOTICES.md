@@ -19,7 +19,9 @@ Open Font License asks for its notice to travel with the font files.
 
 - Used for: the interface text (Plex Sans), passwords, keys and codes (Plex Mono) and
   headings (Fraunces). The font files are bundled into the app from the `@fontsource`
-  npm packages, because the Content Security Policy blocks font CDNs.
+  npm packages, because the Content Security Policy blocks font CDNs. The project web page
+  (`docs/index.html`, GitHub Pages) serves copies of four of the same files from
+  `docs/assets/fonts/`.
 - Copyright: IBM Plex (c) IBM Corp. Fraunces (c) The Fraunces Project Authors
   (Undercase Type).
 - Licence: SIL Open Font License, Version 1.1 (OFL-1.1).
