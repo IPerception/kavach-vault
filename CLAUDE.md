@@ -244,7 +244,10 @@ Current release: **v1.5.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
-- **Distribution Landing Page** -- GitHub Pages site at docs/index.html, plain HTML + Tailwind CDN. Released in v1.0.0.
+- **Distribution Landing Page** -- GitHub Pages site at docs/index.html. Released in v1.0.0; restyled
+  after v1.5.0 to the app's brand: plain HTML + `docs/assets/site.css` (no CDN), the app's fonts in
+  `docs/assets/fonts/`, brand images in `docs/assets/brand/` (copied there by
+  `scripts/icons/generate.mjs`) and the README screenshots.
 - **Backup to User-Chosen Location** -- BackupService + BackupController + Settings modal. Destination stored in ~/.kavach/backup-destination.txt. Released in v1.1.0.
 - **Localhost HTTPS** -- Self-signed PKCS12 cert generated on first launch via Bouncy Castle, stored in ~/.kavach/kavach.p12. Password unique per install (timestamp-based) stored in ~/.kavach/tls.key. SslPropertyCleaner wipes SSL system properties after Tomcat starts. Released in v1.1.0.
 
