@@ -49,6 +49,30 @@ class BackupServiceTest {
     }
 
     @Test
+    void lastBackupTimeIsTheNewestBackupNameAndIgnoresOtherFiles() throws Exception {
+        assertThat(service.lastBackupTime()).isEmpty(); // no destination yet
+
+        service.setDestination(dest.toString());
+        assertThat(service.lastBackupTime()).isEmpty(); // destination holds no backup yet
+
+        Files.writeString(dest.resolve("kavach-backup-20261201-090000.db"), "x");
+        Files.writeString(dest.resolve("kavach-backup-20261203-180500-2.db"), "x");
+        Files.writeString(dest.resolve("kavach-backup-20261202-120000.db"), "x");
+        Files.writeString(dest.resolve("kavach-backup-20991231-235959.db.part"), "x"); // unfinished
+        Files.writeString(dest.resolve("kavach-backup-20991231-235959.zip"), "x");     // not ours
+
+        assertThat(service.lastBackupTime())
+                .contains(java.time.LocalDateTime.of(2026, 12, 3, 18, 5, 0));
+    }
+
+    @Test
+    void lastBackupTimeIsEmptyWhenTheDestinationFolderIsGone() throws Exception {
+        service.setDestination(dest.toString());
+        Files.delete(dest);
+        assertThat(service.lastBackupTime()).isEmpty();
+    }
+
+    @Test
     void backupIncludesRowsStillInTheWal() throws Exception {
         try (Connection writer = ds.getConnection(); Statement st = writer.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL");

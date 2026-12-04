@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { Layout } from '../components/Layout'
 import { useKavachStore } from '../store/useKavachStore'
 import { listCredentials, getHealthReport } from '../api/credentials'
+import { listDocuments } from '../api/documents'
 import type { CredentialHealth, CredentialSummary } from '../api/types'
 
 vi.stubGlobal('__APP_VERSION__', '9.9.9')
@@ -14,6 +15,11 @@ vi.mock('../api/credentials', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/credentials')>()),
   listCredentials: vi.fn(),
   getHealthReport: vi.fn(),
+}))
+
+vi.mock('../api/documents', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/documents')>()),
+  listDocuments: vi.fn(),
 }))
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
@@ -67,6 +73,16 @@ describe('Layout', () => {
       cred(4, { credentialType: 'NOTE', updatedAt: daysAgo(500) }), // note: ignored
     ])
     vi.mocked(getHealthReport).mockResolvedValue([health(1, 1), health(2, 4), health(3, 4)])
+    const doc = (id: number) => ({
+      id, title: `doc ${id}`, mimeType: 'application/pdf', sizeBytes: 1, createdAt: daysAgo(1),
+      updatedAt: daysAgo(1), fileMissing: false, unreadable: false,
+    })
+    vi.mocked(listDocuments).mockResolvedValue([doc(1), doc(2), doc(3)])
+  })
+
+  it('shows the number of documents next to Documents', async () => {
+    renderLayout()
+    expect(await screen.findByRole('link', { name: withCount('Documents', 3) })).toBeInTheDocument()
   })
 
   it('renders the sidebar nav with the current page marked', async () => {

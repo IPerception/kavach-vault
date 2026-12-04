@@ -1,5 +1,7 @@
 export interface VaultStatus {
   initialized: boolean
+  /** Non-secret per-vault id (absent before setup); keys the remembered username. */
+  vaultId?: string
 }
 
 export interface CredentialSummary {
@@ -73,4 +75,17 @@ export type BadgeVariant = 'default' | 'success' | 'warning' | 'danger'
 export interface TotpSetupData {
   secret: string
   qrCodeUri: string
+}
+
+export interface DocumentSummary {
+  id: number
+  title: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+  /** The row exists but its encrypted file is gone from disk (restore from a backup). */
+  fileMissing: boolean
+  /** The row's key or title cannot be decrypted; the title is a placeholder. */
+  unreadable: boolean
 }

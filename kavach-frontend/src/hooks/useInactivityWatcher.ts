@@ -13,7 +13,7 @@ export function useInactivityWatcher() {
     if (status !== 'unlocked') return
 
     const handleActivity = () => recordActivity()
-    const events = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll']
+    const events = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll', 'wheel']
     events.forEach((e) => window.addEventListener(e, handleActivity, { passive: true }))
 
     const timer = setInterval(() => {

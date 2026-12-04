@@ -63,6 +63,14 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(CodeAlreadyUsedException.class)
+    public ProblemDetail handleCodeAlreadyUsed(CodeAlreadyUsedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, ex.getMessage());
+        problem.setTitle("Unauthorized");
+        problem.setProperty("code", CodeAlreadyUsedException.CODE);
+        return problem;
+    }
+
     @ExceptionHandler(OtpRateLimitException.class)
     public ProblemDetail handleOtpRateLimit(OtpRateLimitException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());

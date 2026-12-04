@@ -19,6 +19,7 @@ import { isStale, passwordAgeDate, strengthBucket, type StrengthBucket } from '.
 import { formatRelative } from '../lib/date'
 import { hostOf, safeHref } from '../lib/url'
 import { itemLinkState } from '../lib/itemRoutes'
+import { rememberedUsername, useVaultStatus } from '../lib/rememberedUser'
 
 const PAGE_SIZE = 25
 const VISIBLE_TAGS = 2
@@ -227,6 +228,7 @@ export function Dashboard() {
   const [importOpen, setImportOpen] = useState(false)
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const { data: vaultStatus } = useVaultStatus()
   const location = useLocation()
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -292,7 +294,7 @@ export function Dashboard() {
   const safePage = Math.min(page, pageCount - 1)
   const paginated = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
 
-  const username = localStorage.getItem('kavach_username') ?? 'there'
+  const username = rememberedUsername(vaultStatus?.vaultId) || 'there'
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 
   const favourites = credentials.filter((c) => c.favourite).sort((a, b) => a.purpose.localeCompare(b.purpose))

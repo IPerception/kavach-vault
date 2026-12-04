@@ -7,7 +7,8 @@ import { QRCodeSVG } from 'qrcode.react'
 import { SmartphoneNfc, KeyRound, ChevronRight, Info, Download, Upload, FolderOpen, Clock } from 'lucide-react'
 import { changePassword, setupTotp, confirmTotp } from '../api/auth'
 import { exportVault } from '../api/credentials'
-import { getBackupDestination, setBackupDestination, clearBackupDestination, runBackupNow } from '../api/backup'
+import { getBackupDestination, setBackupDestination, clearBackupDestination, runBackupNow, type BackupSettings } from '../api/backup'
+import { isAxiosError } from 'axios'
 import { useKavachStore } from '../store/useKavachStore'
 import { EXPIRY_DAYS_KEY, EXPIRY_WARNING_KEY, DEFAULT_EXPIRY_DAYS, DEFAULT_WARNING_DAYS } from '../hooks/useExpiryCheck'
 import { Card } from '../components/ui/Card'
@@ -241,33 +242,90 @@ function TotpResetBody({ onClose }: { onClose: () => void }) {
   )
 }
 
-function BackupBody({ initialPath }: { initialPath: string }) {
-  const [backupPath, setBackupPath] = useState(initialPath)
+/** The server's ProblemDetail / {detail} reason, or the fallback when there is none. */
+function serverReason(err: unknown, fallback: string): string {
+  if (isAxiosError(err)) {
+    const detail = (err.response?.data as { detail?: unknown } | undefined)?.detail
+    if (typeof detail === 'string' && detail.trim()) return detail
+  }
+  return fallback
+}
+
+function formatBackupTime(local: string): string {
+  // The server sends local time without a zone; Date parses that as local time.
+  return new Date(local).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function BackupBody({ initial }: { initial: BackupSettings }) {
+  const [saved, setSaved] = useState(initial.destination)
+  const [lastBackupAt, setLastBackupAt] = useState(initial.lastBackupAt)
+  const [backupPath, setBackupPath] = useState(initial.destination)
   const [backupStatus, setBackupStatus] = useState<string | null>(null)
   const [backupError, setBackupError] = useState<string | null>(null)
   const [backupRunning, setBackupRunning] = useState(false)
+  const [backupWarning, setBackupWarning] = useState<string | null>(null)
+  const [confirmingOff, setConfirmingOff] = useState(false)
+
+  const typed = backupPath.trim()
+  const dirty = typed !== saved
+
+  const clearMessages = () => { setBackupStatus(null); setBackupWarning(null); setBackupError(null) }
+
+  /** Saves the typed path; true when it is now the saved destination. */
+  const saveTyped = async (): Promise<boolean> => {
+    try {
+      await setBackupDestination(typed)
+      setSaved(typed)
+      setBackupPath(typed)
+      setLastBackupAt((await getBackupDestination().catch(() => null))?.lastBackupAt)
+      return true
+    } catch (err) {
+      setBackupError(serverReason(err, 'Could not save. Make sure the folder exists.'))
+      return false
+    }
+  }
 
   const saveBackupMutation = useMutation({
-    mutationFn: () => setBackupDestination(backupPath),
-    onSuccess: () => setBackupStatus('Destination saved.'),
-    onError: () => setBackupError('Could not save. Make sure the folder path exists.'),
+    mutationFn: async () => {
+      clearMessages()
+      if (await saveTyped()) setBackupStatus('Destination saved. Kavach will back up here on each startup.')
+    },
   })
 
-  const clearBackupMutation = useMutation({
+  const turnOffMutation = useMutation({
     mutationFn: clearBackupDestination,
-    onSuccess: () => { setBackupPath(''); setBackupStatus('Backup destination cleared.') },
-    onError: () => setBackupError('Failed to clear destination.'),
+    onMutate: clearMessages,
+    onSuccess: () => {
+      setSaved('')
+      setBackupPath('')
+      setLastBackupAt(undefined)
+      setConfirmingOff(false)
+      setBackupStatus('Automatic backups are off. Backups already in the folder were kept.')
+    },
+    onError: (err) => { setConfirmingOff(false); setBackupError(serverReason(err, 'Could not turn off backups.')) },
   })
 
   const handleRunNow = async () => {
     setBackupRunning(true)
-    setBackupStatus(null)
-    setBackupError(null)
+    clearMessages()
     try {
+      // A typed but unsaved path is saved first, so the backup goes where the field says.
+      if (dirty && typed && !(await saveTyped())) return
       const result = await runBackupNow()
-      setBackupStatus(`Backup saved to: ${result.path}`)
-    } catch {
-      setBackupError('Backup failed. Check the destination folder exists and is writable.')
+      setLastBackupAt((await getBackupDestination().catch(() => null))?.lastBackupAt)
+      setBackupStatus(
+        `Backup saved to: ${result.path}` +
+          (result.documentsCopied > 0
+            ? `. ${result.documentsCopied} ${result.documentsCopied === 1 ? 'document' : 'documents'} copied.`
+            : ''),
+      )
+      setBackupWarning(
+        result.documentsMissing > 0
+          ? `${result.documentsMissing} ${result.documentsMissing === 1 ? 'document file is' : 'document files are'} missing from the vault and could not be backed up. Restore ${result.documentsMissing === 1 ? 'it' : 'them'} from the Documents screen.`
+          : null,
+      )
+    } catch (err) {
+      setBackupError(serverReason(err, 'Backup failed. Check the destination folder exists and is writable.'))
     } finally {
       setBackupRunning(false)
     }
@@ -275,6 +333,25 @@ function BackupBody({ initialPath }: { initialPath: string }) {
 
   return (
     <div className="space-y-4">
+      <div data-testid="backup-current" className="rounded-md border border-line bg-raised px-3 py-2 text-xs">
+        {saved ? (
+          <>
+            <p>
+              <span className="font-semibold">Backing up to </span>
+              <span className="font-mono break-all">{saved}</span>
+            </p>
+            <p className="mt-1 text-muted">
+              {lastBackupAt ? `Last backup: ${formatBackupTime(lastBackupAt)}` : 'No backup in this folder yet.'}
+            </p>
+          </>
+        ) : (
+          <p>
+            <span className="font-semibold">Automatic backups are off.</span>{' '}
+            <span className="text-muted">Choose a folder to turn them on.</span>
+          </p>
+        )}
+      </div>
+
       <Input
         id="backup-path"
         label="Folder path"
@@ -282,37 +359,54 @@ function BackupBody({ initialPath }: { initialPath: string }) {
         mono
         placeholder="e.g. D:\Backups or /Volumes/USB"
         value={backupPath}
-        onChange={(e) => { setBackupPath(e.target.value); setBackupStatus(null); setBackupError(null) }}
+        onChange={(e) => { setBackupPath(e.target.value); clearMessages(); setConfirmingOff(false) }}
       />
+      {dirty && typed && <p className="text-xs text-fair-text">Unsaved change.</p>}
 
       {backupStatus && <p className="text-xs text-ok-text">{backupStatus}</p>}
-      {backupError && <p className="text-xs text-weak-text">{backupError}</p>}
+      {backupWarning && <p role="alert" className="text-xs text-fair-text">{backupWarning}</p>}
+      {backupError && <p role="alert" className="text-xs text-weak-text">{backupError}</p>}
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          loading={saveBackupMutation.isPending}
-          onClick={() => saveBackupMutation.mutate()}
-        >
-          Save
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          loading={backupRunning}
-          onClick={handleRunNow}
-        >
-          Back up now
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          loading={clearBackupMutation.isPending}
-          onClick={() => clearBackupMutation.mutate()}
-        >
-          Clear
-        </Button>
-      </div>
+      {confirmingOff ? (
+        <div role="group" aria-label="Turn off backups" className="space-y-2 rounded-md border border-line px-3 py-2">
+          <p className="text-xs">
+            Kavach will stop backing up at startup. Backups already in this folder are kept.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" loading={turnOffMutation.isPending} onClick={() => turnOffMutation.mutate()}>
+              Turn off
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setConfirmingOff(false)}>
+              Keep backups on
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            disabled={!dirty || !typed}
+            loading={saveBackupMutation.isPending}
+            onClick={() => saveBackupMutation.mutate()}
+          >
+            Save
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!saved && !typed}
+            loading={backupRunning}
+            onClick={handleRunNow}
+          >
+            Back up now
+          </Button>
+          {saved && (
+            <Button type="button" variant="secondary" onClick={() => { clearMessages(); setConfirmingOff(true) }}>
+              Turn off backups
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -399,14 +493,13 @@ export function Settings() {
   }
 
   // --- backup destination: fetched before the dialog opens ---
-  const [backupInitialPath, setBackupInitialPath] = useState('')
+  const [backupInitial, setBackupInitial] = useState<BackupSettings>({ destination: '' })
 
   const openBackupModal = async () => {
     try {
-      const data = await getBackupDestination()
-      setBackupInitialPath(data.destination)
+      setBackupInitial(await getBackupDestination())
     } catch {
-      setBackupInitialPath('')
+      setBackupInitial({ destination: '' })
     }
     setActiveModal('backup')
   }
@@ -527,9 +620,9 @@ export function Settings() {
         onClose={closeModal}
         title="Backup destination"
         icon={<FolderOpen className={titleIconClasses} aria-hidden="true" />}
-        description="On each startup, Kavach copies your database to this folder. Leave blank to disable automatic backups."
+        description="On each startup, Kavach copies your database and your encrypted documents to a folder you choose. It keeps the newest 5 backups there."
       >
-        <BackupBody initialPath={backupInitialPath} />
+        <BackupBody initial={backupInitial} />
       </SettingsDialog>
 
       <SettingsDialog

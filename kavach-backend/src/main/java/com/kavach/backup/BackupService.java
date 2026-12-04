@@ -110,6 +110,31 @@ public class BackupService {
         return value.isBlank() ? null : value;
     }
 
+    /**
+     * When the newest backup in the destination was taken, from its file name
+     * (kavach-backup-yyyyMMdd-HHmmss[-n].db, the same names retention keeps). Empty when the
+     * destination is unset, missing or holds no backup yet. Never throws: this only feeds the
+     * Settings status line.
+     */
+    public java.util.Optional<LocalDateTime> lastBackupTime() {
+        try {
+            String dest = getDestination();
+            if (dest == null || !Files.isDirectory(Path.of(dest))) {
+                return java.util.Optional.empty();
+            }
+            try (Stream<Path> files = Files.list(Path.of(dest))) {
+                return files.map(f -> BACKUP_NAME.matcher(f.getFileName().toString()))
+                        .filter(Matcher::matches)
+                        .map(m -> m.group(1))
+                        .max(Comparator.naturalOrder())
+                        .map(stamp -> LocalDateTime.parse(stamp, TIMESTAMP));
+            }
+        } catch (IOException | RuntimeException e) {
+            log.debug("Could not read the last backup time: {}", e.getMessage());
+            return java.util.Optional.empty();
+        }
+    }
+
     public void setDestination(String destination) throws IOException {
         if (destination == null || destination.isBlank()) {
             Files.deleteIfExists(destFile);

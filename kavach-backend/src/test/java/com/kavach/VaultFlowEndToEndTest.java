@@ -124,9 +124,10 @@ class VaultFlowEndToEndTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.password").value("gmailPw1!"));
 
-        // The same code a second time is a replay.
+        // The same code a second time is a replay (the 401 comes from the code, not the session).
         mockMvc.perform(post("/api/credentials/" + id + "/reveal").cookie(newSession)
                 .contentType(MediaType.APPLICATION_JSON).content(json(new RevealRequest(fresh))))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("CODE_ALREADY_USED"));
     }
 }

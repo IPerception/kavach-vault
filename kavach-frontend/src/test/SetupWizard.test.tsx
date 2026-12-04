@@ -12,6 +12,7 @@ vi.mock('../api/auth', async (importOriginal) => ({
   login: vi.fn(),
   setupTotp: vi.fn(),
   confirmTotp: vi.fn(),
+  getVaultStatus: vi.fn(() => Promise.resolve({ initialized: true, vaultId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' })),
 }))
 
 const SECRET = 'ABCDEF123456'
@@ -73,7 +74,9 @@ describe('SetupWizard', () => {
 
     await waitFor(() => expect(useKavachStore.getState().status).toBe('unlocked'))
     expect(vi.mocked(confirmTotp).mock.calls[0][0]).toBe('123456')
-    expect(localStorage.getItem('kavach_username')).toBe('prashu')
+    // Remembered under the new vault's id, not a global key.
+    expect(localStorage.getItem('kavach_username:a1b2c3d4e5f60718293a4b5c6d7e8f90')).toBe('prashu')
+    expect(localStorage.getItem('kavach_username')).toBeNull()
   })
 
   it('shows an error for a wrong code and stays on the step', async () => {

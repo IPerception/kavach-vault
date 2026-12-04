@@ -5,6 +5,7 @@ import com.kavach.crypto.MasterKeyLock;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.VaultUser;
 import com.kavach.dto.TotpSetupResponse;
+import com.kavach.exception.CodeAlreadyUsedException;
 import com.kavach.exception.InvalidOtpException;
 import com.kavach.exception.TooManyCodeAttemptsException;
 import com.kavach.repository.VaultUserRepository;
@@ -29,7 +30,8 @@ import java.util.concurrent.locks.Lock;
  *       {@link #FAILURE_WINDOW}, further attempts (even correct ones) are rejected with
  *       {@link TooManyCodeAttemptsException} until the window passes. A success resets it.</li>
  *   <li>Single use: a code is accepted only if its time step is newer than the last one
- *       accepted for that user, so an observed code cannot be replayed.</li>
+ *       accepted for that user, so an observed code cannot be replayed. A replay throws
+ *       {@link CodeAlreadyUsedException} and does not count as a failed guess.</li>
  * </ul>
  * Both are in memory and reset on restart.
  */
@@ -139,11 +141,18 @@ public class TotpService {
         reserveFailureSlot(recent);
 
         OptionalLong step = totpProvider.findMatchingTimeStep(secret, code);
-        if (step.isPresent() && acceptStep(username, step.getAsLong())) {
-            synchronized (recent) {
-                recent.clear();
+        if (step.isPresent()) {
+            if (acceptStep(username, step.getAsLong())) {
+                synchronized (recent) {
+                    recent.clear();
+                }
+                return true;
             }
-            return true;
+            // The user's own valid code, submitted again: not a guess, so it costs no failure slot.
+            synchronized (recent) {
+                recent.pollLast();
+            }
+            throw new CodeAlreadyUsedException();
         }
         return false;
     }

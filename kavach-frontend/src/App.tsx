@@ -14,6 +14,9 @@ import { AddCredential } from './screens/AddCredential'
 import { EditCredential } from './screens/EditCredential'
 import { AddNote } from './screens/AddNote'
 import { EditNote } from './screens/EditNote'
+import { AddDocument } from './screens/AddDocument'
+import { EditDocument } from './screens/EditDocument'
+import { Documents } from './screens/Documents'
 import { AuditLog } from './screens/AuditLog'
 import { Settings } from './screens/Settings'
 import { HealthReport } from './screens/HealthReport'
@@ -52,6 +55,7 @@ export function PrivateRoutes() {
       <Routes location={screenLocation}>
         <Route element={<Layout />}>
           <Route path="dashboard" element={<Dashboard />} />
+          <Route path="documents" element={<Documents />} />
           <Route path="audit" element={<AuditLog />} />
           <Route path="health" element={<HealthReport />} />
           <Route path="settings" element={<Settings />} />
@@ -62,8 +66,10 @@ export function PrivateRoutes() {
         <Routes>
           <Route path="add" element={<AddCredential />} />
           <Route path="add-note" element={<AddNote />} />
+          <Route path="add-document" element={<AddDocument />} />
           <Route path="edit/:id" element={<EditCredential />} />
           <Route path="edit-note/:id" element={<EditNote />} />
+          <Route path="edit-document/:id" element={<EditDocument />} />
         </Routes>
       )}
     </>

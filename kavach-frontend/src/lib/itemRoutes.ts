@@ -4,7 +4,7 @@ import { matchPath, type Location } from 'react-router-dom'
 // (/add, /edit/7, ...) so Back closes them and a refresh reopens them. A link that opens
 // one passes { background: <the screen underneath> } in its location state; App renders
 // the normal screens at that background location and the dialog route on top.
-export const ITEM_PATHS = ['/add', '/add-note', '/edit/:id', '/edit-note/:id'] as const
+export const ITEM_PATHS = ['/add', '/add-note', '/add-document', '/edit/:id', '/edit-note/:id', '/edit-document/:id'] as const
 
 export interface ItemRouteState {
   background?: Location

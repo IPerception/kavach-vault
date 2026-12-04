@@ -1,7 +1,14 @@
 import client from './client'
 
+export interface BackupSettings {
+  /** Saved destination folder, '' when automatic backups are off. */
+  destination: string
+  /** Local time (no zone) of the newest kavach-backup-*.db there; absent when there is none. */
+  lastBackupAt?: string
+}
+
 export const getBackupDestination = () =>
-  client.get<{ destination: string }>('/settings/backup').then((r) => r.data)
+  client.get<BackupSettings>('/settings/backup').then((r) => r.data)
 
 export const setBackupDestination = (destination: string) =>
   client.put('/settings/backup', { destination })
@@ -9,5 +16,11 @@ export const setBackupDestination = (destination: string) =>
 export const clearBackupDestination = () =>
   client.delete('/settings/backup')
 
+export interface BackupResult {
+  path: string
+  documentsCopied: number
+  documentsMissing: number
+}
+
 export const runBackupNow = () =>
-  client.post<{ path: string }>('/settings/backup/run').then((r) => r.data)
+  client.post<BackupResult>('/settings/backup/run').then((r) => r.data)

@@ -188,6 +188,20 @@ class DocumentControllerTest {
     }
 
     @Test
+    void replayedCodeReturns401WithCodeAlreadyUsed() throws Exception {
+        long id = upload("Passport", PDF);
+        when(totpService.isValidCode(eq("111111"), any())).thenThrow(new com.kavach.exception.CodeAlreadyUsedException());
+
+        mockMvc.perform(post("/api/documents/{id}/download", id)
+                .cookie(jwtCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(new RevealRequest("111111"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("CODE_ALREADY_USED"));
+    }
+
+    @Test
     void blankCodeReturns400() throws Exception {
         long id = upload("Passport", PDF);
 

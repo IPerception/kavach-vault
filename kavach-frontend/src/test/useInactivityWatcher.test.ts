@@ -44,6 +44,7 @@ describe('useInactivityWatcher', () => {
     expect(addSpy).toHaveBeenCalledWith('mousedown', expect.any(Function), { passive: true })
     expect(addSpy).toHaveBeenCalledWith('touchstart', expect.any(Function), { passive: true })
     expect(addSpy).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
+    expect(addSpy).toHaveBeenCalledWith('wheel', expect.any(Function), { passive: true })
   })
 
   it('removes event listeners on unmount', () => {

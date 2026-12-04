@@ -27,10 +27,16 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
      * nonce the browser blocks it and logs a violation. SpaController writes the nonce
      * into index.html, and the frontend hands it to that library (cspNonce.ts). Only
      * <style> elements may use it: script-src is not set, so scripts stay 'self' only
-     * via default-src. Never add 'unsafe-inline' or 'unsafe-eval'.
+     * via default-src. Never add 'unsafe-inline', 'unsafe-eval' or 'wasm-unsafe-eval'.
+     *
+     * Documents: img-src adds blob: so the viewer can show a decrypted image held in browser
+     * memory through an object URL; object-src 'none' blocks plugins/embeds (PDFs are painted
+     * on a canvas by pdf.js, never through <embed>/<object>). The pdf.js worker is a
+     * same-origin file, covered by default-src 'self', so no worker-src is needed.
      */
     static String contentSecurityPolicy(String nonce) {
         return "default-src 'self'; style-src 'self' 'nonce-" + nonce + "'; "
+                + "img-src 'self' blob:; object-src 'none'; "
                 + "connect-src 'self' https://api.github.com";
     }
 

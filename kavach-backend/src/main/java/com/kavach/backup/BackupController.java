@@ -19,16 +19,20 @@ public class BackupController {
     @GetMapping
     public ResponseEntity<Map<String, String>> getDestination() throws IOException {
         String dest = backupService.getDestination();
-        return ResponseEntity.ok(Map.of("destination", dest != null ? dest : ""));
+        Map<String, String> body = new java.util.LinkedHashMap<>();
+        body.put("destination", dest != null ? dest : "");
+        // Local time of the newest kavach-backup-*.db there, for the Settings status line.
+        backupService.lastBackupTime().ifPresent(t -> body.put("lastBackupAt", t.toString()));
+        return ResponseEntity.ok(body);
     }
 
     @PutMapping
-    public ResponseEntity<Void> setDestination(@RequestBody Map<String, String> body) throws IOException {
+    public ResponseEntity<?> setDestination(@RequestBody Map<String, String> body) throws IOException {
         String destination = body.get("destination");
         try {
             backupService.setDestination(destination);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.badRequest().body(Map.of("detail", e.getMessage()));
         }
         return ResponseEntity.noContent().build();
     }

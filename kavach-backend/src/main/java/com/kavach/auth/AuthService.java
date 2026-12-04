@@ -109,6 +109,26 @@ public class AuthService {
     }
 
     /**
+     * A stable, non-secret id for this vault, so the lock screen remembers the username per
+     * vault instead of per browser origin: several vaults (a test data dir, a reset vault) can
+     * be served from the same https://localhost:8080. Derived rather than stored: SHA-256 over
+     * the vault user's row id and creation time, truncated. It changes when the vault is
+     * reset and reveals nothing about the user.
+     */
+    public java.util.Optional<String> vaultId() {
+        return userRepository.findFirstByOrderByIdAsc().map(user -> {
+            try {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                        ("kavach-vault:" + user.getId() + ":" + user.getCreatedAt())
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return java.util.HexFormat.of().formatHex(digest, 0, 16);
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException("SHA-256 unavailable", e);
+            }
+        });
+    }
+
+    /**
      * Every value encrypted directly under the master key is re-wrapped here in ONE
      * transaction: credential DEKs, document DEKs and the TOTP secret. A feature that adds
      * another such value must re-wrap it here and extend the real-crypto test.
