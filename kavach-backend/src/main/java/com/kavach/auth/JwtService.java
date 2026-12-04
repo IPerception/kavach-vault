@@ -17,16 +17,19 @@ public class JwtService {
     public static final String COOKIE_NAME = "kavach-token";
     private static final Duration TOKEN_EXPIRY = Duration.ofMinutes(10);
 
+    static final String SESSION_CLAIM = "sid";
+
     private final SecretKey signingKey;
 
     public JwtService(SecretKey jwtSigningKey) {
         this.signingKey = jwtSigningKey;
     }
 
-    public String generateToken(String username) {
+    public String generateToken(String username, String sessionId) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(username)
+                .claim(SESSION_CLAIM, sessionId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(TOKEN_EXPIRY)))
                 .signWith(signingKey, Jwts.SIG.HS256)
@@ -35,6 +38,11 @@ public class JwtService {
 
     public String extractUsername(String token) {
         return parseClaims(token).getSubject();
+    }
+
+    /** Returns the per-unlock session id, or null if the token has none. */
+    public String extractSessionId(String token) {
+        return parseClaims(token).get(SESSION_CLAIM, String.class);
     }
 
     public boolean isTokenValid(String token) {

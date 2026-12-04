@@ -141,6 +141,7 @@ DEK + IV₂ → AES-256-GCM → encrypts actual password (stored in DB)
 
 - JWT issued as `httpOnly`, `SameSite=Strict`, `Secure` cookie — never `localStorage`.
 - JWT lifetime: **10 minutes** (matches the auto-lock timer to avoid expiry mismatches).
+- The JWT carries a per-unlock session id (`sid`) checked against `SessionKeyStore` by `JwtAuthFilter`; lock, logout and restart revoke it immediately (the filter then clears the cookie), and master-password change keeps it. One active unlock at a time: a new login invalidates tokens from earlier logins.
 - Algorithm pinned to `HS256` via JJWT explicit selection.
 - Spring Security filter chain: `SecurityHeadersFilter` → `RateLimitFilter` (Bucket4j) → `JwtAuthFilter` → controller.
 - Public routes: `/api/auth/**`. Everything else under `/api/**` requires a valid JWT.

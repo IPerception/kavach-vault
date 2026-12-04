@@ -90,7 +90,7 @@ class AuthServiceTest {
 
         authService.login(new LoginRequest("alice", "Password1!"), "127.0.0.1");
 
-        verify(sessionKeyStore).storeKey(any());
+        verify(sessionKeyStore).startSession(any());
     }
 
     @Test

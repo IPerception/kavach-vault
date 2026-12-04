@@ -70,7 +70,7 @@ class OtpControllerTest {
                 .content(json(new LoginRequest("alice", VALID_PASSWORD))))
                 .andExpect(status().isOk());
 
-        jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice"));
+        jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice", sessionKeyStore.getSessionId()));
 
         mockMvc.perform(post("/api/auth/totp/setup").cookie(jwtCookie))
                 .andExpect(status().isOk());

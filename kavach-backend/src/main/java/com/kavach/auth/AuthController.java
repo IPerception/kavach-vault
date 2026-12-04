@@ -1,5 +1,6 @@
 package com.kavach.auth;
 
+import com.kavach.crypto.SessionKeyStore;
 import com.kavach.dto.TotpSetupResponse;
 import com.kavach.dto.request.ChangePasswordRequest;
 import com.kavach.dto.request.LoginRequest;
@@ -29,8 +30,11 @@ public class AuthController {
     private final AuthService authService;
     private final JwtService jwtService;
     private final TotpService totpService;
+    private final SessionKeyStore sessionKeyStore;
 
-    public AuthController(AuthService authService, JwtService jwtService, TotpService totpService) {
+    public AuthController(AuthService authService, JwtService jwtService, TotpService totpService,
+                          SessionKeyStore sessionKeyStore) {
+        this.sessionKeyStore = sessionKeyStore;
         this.authService = authService;
         this.jwtService = jwtService;
         this.totpService = totpService;
@@ -47,7 +51,7 @@ public class AuthController {
                                       HttpServletRequest servletRequest,
                                       HttpServletResponse response) {
         var user = authService.login(request, servletRequest.getRemoteAddr());
-        String token = jwtService.generateToken(user.getUsername());
+        String token = jwtService.generateToken(user.getUsername(), sessionKeyStore.getSessionId());
         response.addHeader(HttpHeaders.SET_COOKIE, jwtService.createJwtCookie(token).toString());
         return ResponseEntity.ok().build();
     }

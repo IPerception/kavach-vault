@@ -116,6 +116,45 @@ class SessionKeyStoreTest {
         assertThat(store.getKey().getEncoded()).isEqualTo(second.getEncoded());
     }
 
+    @Test
+    void startSession_issuesNewSessionIdEachTime() throws NoSuchAlgorithmException {
+        store.startSession(generateKey());
+        String first = store.getSessionId();
+        store.startSession(generateKey());
+        String second = store.getSessionId();
+        assertThat(first).isNotEqualTo(second);
+        assertThat(first).matches("[A-Za-z0-9_-]{32}");
+    }
+
+    @Test
+    void storeKey_keepsSessionIdOfCurrentSession() throws NoSuchAlgorithmException {
+        store.startSession(generateKey());
+        String sid = store.getSessionId();
+        SecretKey replacement = generateKey();
+        store.storeKey(replacement);
+        assertThat(store.getSessionId()).isEqualTo(sid);
+        assertThat(store.isCurrentSession(sid)).isTrue();
+        assertThat(store.getKey().getEncoded()).isEqualTo(replacement.getEncoded());
+    }
+
+    @Test
+    void clear_dropsSessionId() throws NoSuchAlgorithmException {
+        store.startSession(generateKey());
+        String sid = store.getSessionId();
+        store.clear();
+        assertThat(store.isCurrentSession(sid)).isFalse();
+        assertThatThrownBy(store::getSessionId).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void isCurrentSession_falseWhenLockedOrNullOrDifferent() throws NoSuchAlgorithmException {
+        assertThat(store.isCurrentSession("anything")).isFalse();
+        assertThat(store.isCurrentSession(null)).isFalse();
+        store.startSession(generateKey());
+        assertThat(store.isCurrentSession(null)).isFalse();
+        assertThat(store.isCurrentSession("other")).isFalse();
+    }
+
     private SecretKey generateKey() throws NoSuchAlgorithmException {
         KeyGenerator kg = KeyGenerator.getInstance("AES");
         kg.init(256);

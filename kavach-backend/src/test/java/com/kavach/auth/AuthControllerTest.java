@@ -147,7 +147,7 @@ class AuthControllerTest {
                 .content(json(new LoginRequest("alice", VALID_PASSWORD))))
                 .andExpect(status().isOk());
 
-        Cookie jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice"));
+        Cookie jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice", sessionKeyStore.getSessionId()));
 
         mockMvc.perform(put("/api/auth/change-password")
                 .cookie(jwtCookie)
@@ -164,7 +164,7 @@ class AuthControllerTest {
                 .content(json(new LoginRequest("alice", VALID_PASSWORD))))
                 .andExpect(status().isOk());
 
-        Cookie jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice"));
+        Cookie jwtCookie = new Cookie(JwtService.COOKIE_NAME, jwtService.generateToken("alice", sessionKeyStore.getSessionId()));
 
         mockMvc.perform(put("/api/auth/change-password")
                 .cookie(jwtCookie)
