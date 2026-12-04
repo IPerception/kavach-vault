@@ -1,8 +1,11 @@
 package com.kavach.backup;
 
+import com.kavach.document.DocumentFileStore;
+import com.kavach.repository.DocumentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
@@ -10,9 +13,12 @@ import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -20,7 +26,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -34,21 +43,47 @@ public class BackupService {
     static final int KEEP = 5;
     private static final Pattern BACKUP_NAME = Pattern.compile("^kavach-backup-(\\d{8}-\\d{6})(?:-(\\d+))?\\.db$");
     private static final Pattern STALE_PART = Pattern.compile("^kavach-backup-.*\\.db\\.part$");
+    private static final Pattern STALE_MIRROR_PART = Pattern.compile("^[0-9a-f]{32}\\.kvdoc\\.part$");
+
+    /** Folder inside the backup destination holding the additive copy of the .kvdoc files. */
+    public static final String MIRROR_DIR = "kavach-documents";
+
+    /** The outcome of one backup: the finished snapshot and how many document files were copied / missing live. */
+    public record BackupResult(Path file, int documentsCopied, int documentsMissing) {}
 
     private final DataSource dataSource;
+    private final DocumentFileStore documentFileStore;
+    private final BackupDatabaseReader databaseReader;
+    private final DocumentRepository documentRepository;
     private final Path dataDir;
     private final Path destFile;
 
+    /**
+     * The data dir comes from the Spring property (main() sets it as a system property in the
+     * app), so @SpringBootTest contexts use application-test.properties and never read the
+     * developer's real ~/.kavach/backup-destination.txt -- a startup backup from a test run
+     * would otherwise write into the real destination and rotate real backups out.
+     */
     @Autowired
-    public BackupService(DataSource dataSource) {
-        this(dataSource, Path.of(System.getProperty("kavach.data.dir",
-                System.getProperty("user.home") + "/.kavach")));
+    public BackupService(DataSource dataSource,
+                         @Value("${kavach.data.dir:${user.home}/.kavach}") String dataDir,
+                         DocumentFileStore documentFileStore,
+                         BackupDatabaseReader databaseReader, DocumentRepository documentRepository) {
+        this(dataSource, Path.of(dataDir), documentFileStore, databaseReader, documentRepository);
     }
 
-    BackupService(DataSource dataSource, Path dataDir) {
+    BackupService(DataSource dataSource, Path dataDir, DocumentFileStore documentFileStore,
+                  BackupDatabaseReader databaseReader, DocumentRepository documentRepository) {
         this.dataSource = dataSource;
+        this.documentFileStore = documentFileStore;
+        this.databaseReader = databaseReader;
+        this.documentRepository = documentRepository;
         this.dataDir = dataDir;
         this.destFile = dataDir.resolve("backup-destination.txt");
+    }
+
+    public static Path mirrorDir(Path destDir) {
+        return destDir.resolve(MIRROR_DIR);
     }
 
     @Async
@@ -91,28 +126,32 @@ public class BackupService {
         Files.deleteIfExists(destFile);
     }
 
-    public String runNow() throws IOException {
+    public BackupResult runNow() throws IOException {
         String dest = getDestination();
         if (dest == null) {
             throw new IllegalStateException("No backup destination configured.");
         }
-        Path destPath = Path.of(dest);
-        String filename = backup(destPath);
-        return destPath.resolve(filename).toString();
+        return backup(Path.of(dest));
     }
 
     /**
-     * Writes a consistent snapshot of the live database into destDir and keeps the newest
-     * {@value #KEEP} backups there. VACUUM INTO reads through WAL, so un-checkpointed rows are
-     * included. The snapshot is written to a .part file and renamed only when complete, so a
-     * crash never leaves a truncated file that looks like a backup. Synchronized so the startup
+     * Writes a consistent snapshot of the live database into destDir, mirrors the document
+     * files it references into destDir/kavach-documents, and keeps the newest {@value #KEEP}
+     * backups there. VACUUM INTO reads through WAL, so un-checkpointed rows are included. The
+     * snapshot is written to a .part file and renamed only when complete - and only after its
+     * documents are mirrored - so a backup that exists always has its files beside it. A crash
+     * never leaves a truncated file that looks like a backup. Synchronized so the startup
      * run and "Back up now" cannot interleave.
      */
-    synchronized String backup(Path destDir) throws IOException {
+    synchronized BackupResult backup(Path destDir) throws IOException {
         if (!Files.isDirectory(destDir)) {
             throw new IllegalArgumentException("Backup destination is not a directory: " + destDir);
         }
-        deleteStaleParts(destDir);
+        Path mirror = mirrorDir(destDir);
+        deleteStaleParts(destDir, STALE_PART);
+        if (Files.isDirectory(mirror)) {
+            deleteStaleParts(mirror, STALE_MIRROR_PART);
+        }
 
         String stamp = LocalDateTime.now().format(TIMESTAMP);
         String filename = "kavach-backup-" + stamp + ".db";
@@ -120,17 +159,62 @@ public class BackupService {
             filename = "kavach-backup-" + stamp + "-" + n + ".db";
         }
         Path part = destDir.resolve(filename + ".part");
+        int copied = 0;
+        int missing = 0;
         try {
             vacuumInto(part);
-            // Document mirror (planned) slots in here, before the snapshot is finalized.
+            // Document files the snapshot references, copied before the snapshot is finalized.
+            for (String fileId : new TreeSet<>(databaseReader.fileIds(part))) {
+                MirrorOutcome outcome = mirrorDocument(fileId, mirror);
+                if (outcome == MirrorOutcome.COPIED) {
+                    copied++;
+                } else if (outcome == MirrorOutcome.LIVE_MISSING) {
+                    missing++;
+                }
+            }
             Files.move(part, destDir.resolve(filename), StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(part);
             throw e;
         }
-        prune(destDir);
-        log.info("Backup written to {}/{}", destDir, filename);
-        return filename;
+        List<Path> kept = prune(destDir);
+        pruneMirror(mirror, kept);
+        log.info("Backup written to {}/{} ({} document file(s) copied, {} missing)", destDir, filename, copied, missing);
+        return new BackupResult(destDir.resolve(filename), copied, missing);
+    }
+
+    private enum MirrorOutcome { COPIED, UP_TO_DATE, LIVE_MISSING }
+
+    /**
+     * Copies one live .kvdoc into the mirror unless a same-size copy is already there. Files are
+     * immutable once written, so size equality is enough. A live file that is gone keeps whatever
+     * copy the mirror already has.
+     */
+    private MirrorOutcome mirrorDocument(String fileId, Path mirror) throws IOException {
+        Path live = documentFileStore.path(fileId);
+        if (!Files.isRegularFile(live)) {
+            return MirrorOutcome.LIVE_MISSING;
+        }
+        Path target = mirror.resolve(fileId + DocumentFileStore.EXTENSION);
+        if (Files.isRegularFile(target) && Files.size(target) == Files.size(live)) {
+            return MirrorOutcome.UP_TO_DATE;
+        }
+        Files.createDirectories(mirror);
+        Path part = mirror.resolve(fileId + DocumentFileStore.EXTENSION + ".part");
+        try {
+            Files.copy(live, part, StandardCopyOption.REPLACE_EXISTING);
+            try (FileChannel channel = FileChannel.open(part, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            Files.move(part, target, StandardCopyOption.ATOMIC_MOVE);
+            return MirrorOutcome.COPIED;
+        } catch (NoSuchFileException e) {
+            Files.deleteIfExists(part);
+            return MirrorOutcome.LIVE_MISSING;
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(part);
+            throw e;
+        }
     }
 
     private void vacuumInto(Path target) throws IOException {
@@ -143,29 +227,67 @@ public class BackupService {
         }
     }
 
-    private void deleteStaleParts(Path destDir) throws IOException {
-        try (Stream<Path> files = Files.list(destDir)) {
-            for (Path p : files.filter(f -> STALE_PART.matcher(f.getFileName().toString()).matches()).toList()) {
+    private void deleteStaleParts(Path dir, Pattern namePattern) throws IOException {
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path p : files.filter(f -> namePattern.matcher(f.getFileName().toString()).matches()).toList()) {
                 Files.deleteIfExists(p);
             }
         }
     }
 
-    /** Deletes all but the newest KEEP backups. Files not matching the backup name pattern are never touched. */
-    private void prune(Path destDir) throws IOException {
+    /**
+     * Deletes mirror files that no kept backup (and no live row) references. If any kept backup
+     * cannot be read, nothing is pruned: an unreadable backup might reference any file. Only
+     * names matching {@code <32 hex>.kvdoc} are ever considered. Pruning is housekeeping, so a
+     * failure here never fails the backup.
+     */
+    private void pruneMirror(Path mirror, List<Path> keptBackups) {
+        if (!Files.isDirectory(mirror)) {
+            return;
+        }
+        try {
+            Set<String> referenced = new HashSet<>(documentRepository.findAllFileIds());
+            for (Path kept : keptBackups) {
+                referenced.addAll(databaseReader.fileIds(kept));
+            }
+            List<Path> candidates;
+            try (Stream<Path> files = Files.list(mirror)) {
+                candidates = files.filter(f -> DocumentFileStore.isKvdocName(f.getFileName().toString())).toList();
+            }
+            for (Path file : candidates) {
+                String name = file.getFileName().toString();
+                String fileId = name.substring(0, name.length() - DocumentFileStore.EXTENSION.length());
+                if (!referenced.contains(fileId)) {
+                    Files.deleteIfExists(file);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("Document mirror not pruned: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Deletes all but the newest KEEP backups and returns the ones that remain (newest first).
+     * Files not matching the backup name pattern are never touched.
+     */
+    private List<Path> prune(Path destDir) throws IOException {
         List<Path> backups = new ArrayList<>();
         try (Stream<Path> files = Files.list(destDir)) {
             files.filter(f -> BACKUP_NAME.matcher(f.getFileName().toString()).matches()).forEach(backups::add);
         }
         // Newest first: by timestamp, then by same-second sequence (no suffix = 1).
         backups.sort(Comparator.comparing((Path f) -> group(f, 1)).thenComparingInt(f -> seq(f)).reversed());
+        List<Path> kept = new ArrayList<>(backups.stream().limit(KEEP).toList());
         for (Path old : backups.stream().skip(KEEP).toList()) {
             try {
                 Files.deleteIfExists(old);
             } catch (IOException e) {
+                // Still on disk, so it still counts as a backup that references documents.
+                kept.add(old);
                 log.warn("Could not delete old backup {}: {}", old, e.getMessage());
             }
         }
+        return kept;
     }
 
     private static String group(Path f, int i) {

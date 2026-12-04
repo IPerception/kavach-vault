@@ -42,4 +42,29 @@ class GlobalExceptionHandlerTest {
         assertThat(problem.getStatus()).isEqualTo(413);
         assertThat(problem.getTitle()).isEqualTo("Payload Too Large");
     }
+
+    @Test
+    void documentNotFound_returns404() {
+        ProblemDetail problem = new GlobalExceptionHandler().handleDocumentNotFound(new DocumentNotFoundException(5L));
+
+        assertThat(problem.getStatus()).isEqualTo(404);
+        assertThat(problem.getTitle()).isEqualTo("Not Found");
+    }
+
+    @Test
+    void unsupportedDocumentType_returns415() {
+        ProblemDetail problem = new GlobalExceptionHandler()
+                .handleUnsupportedDocumentType(new UnsupportedDocumentTypeException());
+
+        assertThat(problem.getStatus()).isEqualTo(415);
+    }
+
+    @Test
+    void documentFileException_returns409WithCodeProperty() {
+        ProblemDetail problem = new GlobalExceptionHandler().handleDocumentFile(
+                new DocumentFileException(DocumentFileException.NOT_IN_BACKUP, "not there"));
+
+        assertThat(problem.getStatus()).isEqualTo(409);
+        assertThat(problem.getProperties()).containsEntry("code", "NOT_IN_BACKUP");
+    }
 }

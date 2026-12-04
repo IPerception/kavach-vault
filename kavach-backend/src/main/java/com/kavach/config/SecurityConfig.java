@@ -60,8 +60,9 @@ public class SecurityConfig {
 
     @Bean
     public RateLimitFilter rateLimitFilter(
-            @Value("${kavach.ratelimit.login.capacity:5}") int loginCapacity) {
-        return new RateLimitFilter(objectMapper, loginCapacity);
+            @Value("${kavach.ratelimit.login.capacity:5}") int loginCapacity,
+            @Value("${kavach.ratelimit.otp.capacity:10}") int otpCapacity) {
+        return new RateLimitFilter(objectMapper, loginCapacity, otpCapacity);
     }
 
     @Bean

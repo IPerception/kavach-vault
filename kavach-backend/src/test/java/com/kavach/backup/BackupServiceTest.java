@@ -1,5 +1,7 @@
 package com.kavach.backup;
 
+import com.kavach.document.DocumentFileStore;
+import com.kavach.repository.DocumentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,6 +17,9 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class BackupServiceTest {
 
@@ -25,6 +30,7 @@ class BackupServiceTest {
     Path dest;
     SQLiteDataSource ds;
     BackupService service;
+    DocumentRepository documentRepository;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -32,7 +38,8 @@ class BackupServiceTest {
         dest = Files.createDirectory(tmp.resolve("dest"));
         ds = new SQLiteDataSource();
         ds.setUrl("jdbc:sqlite:" + dataDir.resolve("kavach.db"));
-        service = new BackupService(ds, dataDir);
+        documentRepository = mock(DocumentRepository.class);
+        service = new BackupService(ds, dataDir, new DocumentFileStore(dataDir), new BackupDatabaseReader(), documentRepository);
     }
 
     private List<String> destFiles() throws Exception {
@@ -51,7 +58,7 @@ class BackupServiceTest {
             // The row lives only in kavach.db-wal; a plain file copy of kavach.db would miss it.
             assertThat(Files.size(dataDir.resolve("kavach.db-wal"))).isGreaterThan(0);
 
-            String name = service.backup(dest);
+            String name = service.backup(dest).file().getFileName().toString();
 
             try (Connection b = DriverManager.getConnection("jdbc:sqlite:" + dest.resolve(name));
                  Statement bs = b.createStatement();
@@ -78,7 +85,7 @@ class BackupServiceTest {
             st.execute("CREATE TABLE t (v TEXT)");
         }
 
-        String fresh = service.backup(dest);
+        String fresh = service.backup(dest).file().getFileName().toString();
 
         List<String> files = destFiles();
         assertThat(files).contains("notes.txt", "kavach-backup-latest.db", "kavach.db.backup-2020-01-01", fresh);
@@ -107,9 +114,9 @@ class BackupServiceTest {
             st.execute("CREATE TABLE t (v TEXT)");
         }
 
-        String a = service.backup(dest);
-        String b = service.backup(dest);
-        String c = service.backup(dest);
+        String a = service.backup(dest).file().getFileName().toString();
+        String b = service.backup(dest).file().getFileName().toString();
+        String c = service.backup(dest).file().getFileName().toString();
 
         assertThat(List.of(a, b, c)).doesNotHaveDuplicates();
         assertThat(destFiles()).containsExactlyInAnyOrder(a, b, c);
@@ -133,5 +140,235 @@ class BackupServiceTest {
         service.runStartupBackup();
 
         assertThat(destFiles()).hasSize(1);
+    }
+
+    // ---- document mirror ----
+
+    private static final String DOC_A = "a".repeat(32);
+    private static final String DOC_B = "b".repeat(32);
+
+    private Path mirror() {
+        return dest.resolve("kavach-documents");
+    }
+
+    private void createDocumentTable() throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE document (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id TEXT NOT NULL)");
+        }
+    }
+
+    /** A live row plus its live .kvdoc file. */
+    private void addDocument(String fileId, String content) throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("INSERT INTO document (file_id) VALUES ('" + fileId + "')");
+        }
+        Files.createDirectories(dataDir.resolve("documents"));
+        Files.writeString(dataDir.resolve("documents/" + fileId + ".kvdoc"), content);
+    }
+
+    private void removeDocumentRow(String fileId) throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("DELETE FROM document WHERE file_id = '" + fileId + "'");
+        }
+    }
+
+    private void liveIds(String... ids) {
+        when(documentRepository.findAllFileIds()).thenReturn(List.of(ids));
+    }
+
+    private List<String> mirrorFiles() throws Exception {
+        if (!Files.isDirectory(mirror())) return List.of();
+        try (Stream<Path> s = Files.list(mirror())) {
+            return s.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void backupCopiesReferencedDocumentFilesIntoTheMirrorAndReportsCounts() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        addDocument(DOC_B, "cipher-b");
+        liveIds(DOC_A, DOC_B);
+
+        BackupService.BackupResult result = service.backup(dest);
+
+        assertThat(result.documentsCopied()).isEqualTo(2);
+        assertThat(result.documentsMissing()).isZero();
+        assertThat(mirrorFiles()).containsExactly(DOC_A + ".kvdoc", DOC_B + ".kvdoc");
+        assertThat(Files.readString(mirror().resolve(DOC_A + ".kvdoc"))).isEqualTo("cipher-a");
+    }
+
+    @Test
+    void secondBackupDoesNotRecopyUnchangedFiles() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        service.backup(dest);
+
+        BackupService.BackupResult second = service.backup(dest);
+
+        assertThat(second.documentsCopied()).isZero();
+        assertThat(second.documentsMissing()).isZero();
+    }
+
+    @Test
+    void mirrorFileOfADifferentSizeIsReplaced() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        Files.createDirectories(mirror());
+        Files.writeString(mirror().resolve(DOC_A + ".kvdoc"), "short");
+
+        service.backup(dest);
+
+        assertThat(Files.readString(mirror().resolve(DOC_A + ".kvdoc"))).isEqualTo("cipher-a");
+    }
+
+    @Test
+    void liveFileDeletionKeepsTheMirrorCopyAndCountsAsMissing() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        service.backup(dest);
+        Files.delete(dataDir.resolve("documents/" + DOC_A + ".kvdoc"));
+
+        BackupService.BackupResult second = service.backup(dest);
+
+        assertThat(second.documentsMissing()).isEqualTo(1);
+        assertThat(second.documentsCopied()).isZero();
+        assertThat(Files.readString(mirror().resolve(DOC_A + ".kvdoc"))).isEqualTo("cipher-a");
+    }
+
+    @Test
+    void mirrorCopyIsPrunedOnlyAfterEveryKeptBackupStoppedReferencingIt() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        service.backup(dest);            // backup 1 references A
+        removeDocumentRow(DOC_A);        // the user deletes the document
+        liveIds();
+
+        for (int i = 2; i <= 5; i++) {   // backups 2..5: backup 1 is still among the newest 5
+            service.backup(dest);
+            assertThat(mirrorFiles()).containsExactly(DOC_A + ".kvdoc");
+        }
+        service.backup(dest);            // backup 6 rotates backup 1 out
+
+        assertThat(mirrorFiles()).isEmpty();
+    }
+
+    @Test
+    void mirrorIsNotPrunedWhenAKeptBackupCannotBeRead() throws Exception {
+        createDocumentTable();
+        Files.createDirectories(mirror());
+        Files.writeString(mirror().resolve(DOC_A + ".kvdoc"), "orphan?");
+        Files.writeString(dest.resolve("kavach-backup-20200101-120000.db"), "not a database");
+
+        service.backup(dest);
+
+        assertThat(mirrorFiles()).containsExactly(DOC_A + ".kvdoc");
+    }
+
+    @Test
+    void mirrorPruneOnlyTouchesStrictlyNamedKvdocFiles() throws Exception {
+        createDocumentTable();
+        Files.createDirectories(mirror());
+        Files.writeString(mirror().resolve(DOC_A + ".kvdoc"), "orphan");
+        Files.writeString(mirror().resolve("notes.txt"), "keep");
+        Files.writeString(mirror().resolve("UPPERCASE0123456789ABCDEF01234567.kvdoc"), "keep");
+
+        service.backup(dest);
+
+        assertThat(mirrorFiles()).containsExactly("UPPERCASE0123456789ABCDEF01234567.kvdoc", "notes.txt");
+    }
+
+    @Test
+    void mirrorKeepsFilesTheLiveDatabaseStillReferences() throws Exception {
+        createDocumentTable();
+        Files.createDirectories(mirror());
+        Files.writeString(mirror().resolve(DOC_A + ".kvdoc"), "uploaded after the snapshot");
+        liveIds(DOC_A);
+
+        service.backup(dest);
+
+        assertThat(mirrorFiles()).containsExactly(DOC_A + ".kvdoc");
+    }
+
+    @Test
+    void snapshotIsNotFinalizedWhenMirroringFails() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        // A regular file where the mirror directory should be makes the copy fail.
+        Files.writeString(mirror(), "in the way");
+
+        assertThatThrownBy(() -> service.backup(dest)).isInstanceOf(java.io.IOException.class);
+
+        assertThat(destFiles()).containsExactly("kavach-documents");
+    }
+
+    @Test
+    void snapshotIsFinalizedOnlyAfterTheMirrorHoldsItsFiles() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+        BackupDatabaseReader spy = new BackupDatabaseReader() {
+            @Override
+            public java.util.Set<String> fileIds(Path database) throws java.io.IOException {
+                // While the snapshot is still a .part there must be no finished backup yet.
+                if (!database.getFileName().toString().endsWith(".part")) {
+                    return super.fileIds(database);
+                }
+                try (Stream<Path> s = Files.list(dest)) {
+                    assertThat(s.map(p -> p.getFileName().toString())).noneMatch(n -> n.endsWith(".db"));
+                }
+                return super.fileIds(database);
+            }
+        };
+        BackupService ordered = new BackupService(ds, dataDir, new DocumentFileStore(dataDir), spy, documentRepository);
+
+        ordered.backup(dest);
+
+        assertThat(destFiles()).anyMatch(n -> n.endsWith(".db")).noneMatch(n -> n.endsWith(".part"));
+        assertThat(mirrorFiles()).containsExactly(DOC_A + ".kvdoc");
+    }
+
+    @Test
+    void staleMirrorPartFilesAreRemoved() throws Exception {
+        createDocumentTable();
+        Files.createDirectories(mirror());
+        Files.writeString(mirror().resolve(DOC_A + ".kvdoc.part"), "half");
+        Files.writeString(mirror().resolve("other.part"), "keep");
+        liveIds(DOC_B);
+
+        service.backup(dest);
+
+        assertThat(mirrorFiles()).contains("other.part").doesNotContain(DOC_A + ".kvdoc.part");
+    }
+
+    @Test
+    void backupOfAPreDocumentsDatabaseWorksAndCopiesNothing() throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE t (v TEXT)");
+        }
+
+        BackupService.BackupResult result = service.backup(dest);
+
+        assertThat(result.documentsCopied()).isZero();
+        assertThat(result.documentsMissing()).isZero();
+        assertThat(mirrorFiles()).isEmpty();
+        assertThat(Files.exists(mirror())).isFalse();
+    }
+
+    @Test
+    void readingKeptBackupsLeavesNoWalOrShmFilesInTheDestination() throws Exception {
+        createDocumentTable();
+        addDocument(DOC_A, "cipher-a");
+        liveIds(DOC_A);
+
+        service.backup(dest);
+        service.backup(dest);
+
+        assertThat(destFiles()).noneMatch(n -> n.endsWith("-wal") || n.endsWith("-shm") || n.endsWith("-journal"));
     }
 }

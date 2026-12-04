@@ -54,6 +54,21 @@ class LiquibaseMigrationTest {
     }
 
     @Test
+    void document_hasExpectedColumnsAndIndex() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            assertTableExists(conn, "document");
+            for (String column : new String[]{"id", "user_id", "title_encrypted", "mime_type", "size_bytes",
+                    "file_id", "dek_encrypted", "created_at", "updated_at"}) {
+                assertColumnExists(conn, "document", column);
+            }
+            try (var st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_document_user'")) {
+                assertThat(rs.next()).isTrue();
+            }
+        }
+    }
+
+    @Test
     void credential_hasExpectedColumns() throws Exception {
         try (Connection conn = dataSource.getConnection()) {
             assertColumnExists(conn, "credential", "id");

@@ -2,9 +2,11 @@ package com.kavach.auth;
 
 import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.KeyDerivationService;
+import com.kavach.crypto.MasterKeyLock;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
 import com.kavach.domain.Credential;
+import com.kavach.domain.Document;
 import com.kavach.domain.VaultUser;
 import com.kavach.dto.request.ChangePasswordRequest;
 import com.kavach.dto.request.LoginRequest;
@@ -13,17 +15,19 @@ import com.kavach.event.AuditEvent;
 import com.kavach.exception.InvalidCredentialsException;
 import com.kavach.exception.VaultAlreadyInitializedException;
 import com.kavach.repository.CredentialRepository;
+import com.kavach.repository.DocumentRepository;
 import com.kavach.repository.VaultUserRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.locks.Lock;
 
 @Service
 public class AuthService {
@@ -35,6 +39,9 @@ public class AuthService {
     private final ApplicationEventPublisher eventPublisher;
     private final CredentialRepository credentialRepository;
     private final EncryptionService encryptionService;
+    private final DocumentRepository documentRepository;
+    private final MasterKeyLock masterKeyLock;
+    private final TransactionTemplate transactionTemplate;
 
     public AuthService(VaultUserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -42,7 +49,13 @@ public class AuthService {
                        SessionKeyStore sessionKeyStore,
                        ApplicationEventPublisher eventPublisher,
                        CredentialRepository credentialRepository,
-                       EncryptionService encryptionService) {
+                       EncryptionService encryptionService,
+                       DocumentRepository documentRepository,
+                       MasterKeyLock masterKeyLock,
+                       TransactionTemplate transactionTemplate) {
+        this.masterKeyLock = masterKeyLock;
+        this.transactionTemplate = transactionTemplate;
+        this.documentRepository = documentRepository;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.keyDerivationService = keyDerivationService;
@@ -95,8 +108,26 @@ public class AuthService {
         return userRepository.count() > 0;
     }
 
-    @Transactional
+    /**
+     * Every value encrypted directly under the master key is re-wrapped here in ONE
+     * transaction: credential DEKs, document DEKs and the TOTP secret. A feature that adds
+     * another such value must re-wrap it here and extend the real-crypto test.
+     *
+     * The master-key write lock is taken first and the transaction opened inside it: uploads
+     * and renames hold the read lock while they hold a database connection, so the order
+     * must never be reversed (the pool has a single connection).
+     */
     public void changePassword(ChangePasswordRequest request, String username) {
+        Lock keyLock = masterKeyLock.writeLock();
+        keyLock.lock();
+        try {
+            transactionTemplate.executeWithoutResult(status -> rewrapVault(request, username));
+        } finally {
+            keyLock.unlock();
+        }
+    }
+
+    private void rewrapVault(ChangePasswordRequest request, String username) {
         VaultUser user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
 
@@ -122,6 +153,18 @@ public class AuthService {
                 }
             }
             credentialRepository.saveAll(credentials);
+
+            // Documents: only the wrapped DEK changes; titles and .kvdoc files stay as they are.
+            List<Document> documents = documentRepository.findByUserIdOrderByUpdatedAtDesc(user.getId());
+            for (Document document : documents) {
+                byte[] dek = encryptionService.decrypt(document.getDekEncrypted(), oldMasterKey);
+                try {
+                    document.setDekEncrypted(encryptionService.encrypt(dek, newMasterKey));
+                } finally {
+                    Arrays.fill(dek, (byte) 0);
+                }
+            }
+            documentRepository.saveAll(documents);
 
             // The TOTP secret is encrypted directly under the master key (TotpService), so it
             // must be re-wrapped too, or every reveal fails to decrypt it after the change.

@@ -152,6 +152,7 @@ DEK + IV₂ → AES-256-GCM → encrypts actual password (stored in DB)
 1. User sets up TOTP during the setup wizard: `POST /api/totp/setup` returns a QR code URI; `POST /api/totp/confirm` validates the first code and stores the encrypted TOTP secret on `vault_user.totp_secret_encrypted`.
 2. `POST /api/credentials/{id}/reveal` — user submits the current 6-digit TOTP code from their authenticator app; `TotpService.isValidCode()` decrypts the stored secret and validates via the samstevens TOTP library (30-second window); on success, decrypts and returns the password.
 3. Frontend auto-vanishes the password after 60s; clipboard auto-clears after 30s.
+4. Codes are single-use: a code is accepted only if its time step is newer than the last accepted one for that user (`TotpService`, in memory). A per-user failed-code limit also applies (5 failures in 5 minutes -> 429 until the window passes), on top of the per-IP filter limit.
 
 ### Audit Logging
 
@@ -205,7 +206,7 @@ SMTP credentials and port config live in `app_config` (encrypted with master key
 - OWASP Dependency-Check is NOT yet in the Maven build (no pom contains it). Planned as a follow-up, gated to fail on CVSS >= 7.
 - Secrets (`byte[]`/`char[]`) must be zeroed after use — verify `SessionKeyStore.clear()` is called on every exit path (logout, lock, shutdown hook).
 - TOTP validation uses the samstevens library via `TotpService.isValidCode()` — never compare TOTP codes with `String.equals()`.
-- DEK re-encryption on master password change must be a single `@Transactional` method covering all credentials.
+- Every value encrypted directly under the master key must be re-wrapped in `AuthService.changePassword`, in one `@Transactional` unit: credential DEKs, document DEKs, `vault_user.totp_secret_encrypted`. A feature that adds another such value must re-wrap it there and extend the real-crypto test. The method holds the `MasterKeyLock` write lock (taken before the transaction); uploads, renames and credential create/update hold the read lock.
 - Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; connect-src 'self' https://api.github.com`
   (the GitHub entry is for the update check only; never add `unsafe-eval`/`unsafe-inline`).
   The style nonce exists because Radix dialogs lock scrolling via react-remove-scroll-bar,
