@@ -235,7 +235,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.4.1**.
+Current release: **v1.5.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -344,6 +344,28 @@ Maintenance and security release; no new features. Groundwork for encrypted docu
 - **Locking now revokes the session token** (#63) -- the JWT carries a per-unlock session id;
   lock, logout and restart end it at once, and a new login ends earlier sessions.
 
+### Released in v1.5.0
+
+**Encrypted documents (PDFs and images)** -- owner request 2026-11-25; design and decisions in
+`docs/notes/documents-plan.md`. Backend #65, frontend #66 (storage groundwork #60 in v1.4.1).
+See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md, docs/BACKUP.md.
+
+- **Storage** -- per-document DEK (AES-256-GCM) wrapped by the master key, title encrypted
+  under it; content as `~/.kavach/documents/<32hex>.kvdoc`, never plaintext on disk.
+  PDF, PNG, JPEG, GIF, WebP only (magic bytes), 50 MB. `document` table, changeset 013.
+  Startup moves stray files to `documents/orphaned/` and flags rows whose file is missing.
+- **Viewing** -- needs a TOTP code, like a reveal. pdf.js (same-origin worker under
+  `/pdfjs/`) and images via `blob:` URLs; CSP gained `img-src 'self' blob:` and
+  `object-src 'none'`. Download also needs a code.
+- **Backups** -- document files mirrored to `<destination>/kavach-documents/`, pruned only
+  when no kept backup DB references them; a missing document can be restored from there.
+- **Single-use TOTP codes** -- last accepted time step per user; 5 failures in 5 min -> 429;
+  a reused code is `CODE_ALREADY_USED` (401).
+- **`MasterKeyLock`** -- password change vs uploads, renames, credential writes, TOTP setup.
+- **Remembered username per vault** -- `/api/auth/status` returns a non-secret `vaultId`.
+- **Backup dialog** -- shows the saved folder and last backup time; "Back up now" saves a
+  typed path first; "Turn off backups" (with confirmation) replaced Clear; server reasons shown.
+
 ## Planned Features (in priority order)
 
 ### UI conventions (from the v1.4.0 redesign)
@@ -362,16 +384,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A shipped in v1.4.1 (#60); PRs B (backend) and C (frontend) manually tested by the owner 2026-12-04, in review
-Owner request 2026-11-25: store documents in the vault in encrypted form and render them
-inside Kavach; mostly PDFs and image files. Large feature: start with the
-software-architect agent. Open questions for the design: storage (BLOBs in kavach.db vs
-encrypted files beside it, and the effect on backups), size limit, per-document DEK like
-credentials, rendering without writing plaintext to disk or weakening the CSP (pdf.js
-worker, blob: URLs), whether opening a document needs TOTP like a password reveal, and
-audit events.
-
-### 2. Code signing for Kavach.exe -- required before sharing the download
+### 1. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -380,18 +393,18 @@ individuals in US/Canada, publisher = own name) or SignPath Foundation (free for
 publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
 only user; owner has not yet said whether they are in the US/Canada.
 
-### 3. OWASP Dependency-Check in CI
+### 2. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 4. Possibly dead email-OTP code
+### 3. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 5. Browser Extension
+### 4. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -410,13 +423,13 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 6. macOS Build
+### 5. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 7. Linux Build
+### 6. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 
