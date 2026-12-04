@@ -25,6 +25,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static com.kavach.TestConstants.VALID_PASSWORD;
+import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicLong;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -45,6 +48,8 @@ class OtpControllerTest {
     @Autowired JwtService jwtService;
     @MockitoBean TotpProvider totpProvider;
 
+    // Static: TotpService remembers the last accepted step across test methods (same context).
+    private static final AtomicLong nextStep = new AtomicLong();
     private Cookie jwtCookie;
     private long credentialId;
 
@@ -57,8 +62,10 @@ class OtpControllerTest {
 
         when(totpProvider.generateSecret()).thenReturn("JBSWY3DPEHPK3PXP");
         when(totpProvider.getQrCodeUri(any(), any(), any())).thenReturn("otpauth://totp/test");
-        when(totpProvider.isValidCode(any(), eq("123456"))).thenReturn(true);
-        when(totpProvider.isValidCode(any(), eq("000000"))).thenReturn(false);
+        // Every accepted use of "123456" gets a newer time step, so single-use does not reject it.
+        when(totpProvider.findMatchingTimeStep(any(), eq("123456")))
+                .thenAnswer(inv -> OptionalLong.of(nextStep.incrementAndGet()));
+        when(totpProvider.findMatchingTimeStep(any(), eq("000000"))).thenReturn(OptionalLong.empty());
 
         mockMvc.perform(post("/api/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)

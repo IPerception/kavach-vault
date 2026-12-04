@@ -40,10 +40,13 @@ public class BackupController {
     }
 
     @PostMapping("/run")
-    public ResponseEntity<Map<String, String>> runNow() throws IOException {
+    public ResponseEntity<Map<String, Object>> runNow() throws IOException {
         try {
-            String path = backupService.runNow();
-            return ResponseEntity.ok(Map.of("path", path));
+            BackupService.BackupResult result = backupService.runNow();
+            return ResponseEntity.ok(Map.of(
+                    "path", result.file().toString(),
+                    "documentsCopied", result.documentsCopied(),
+                    "documentsMissing", result.documentsMissing()));
         } catch (IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("detail", e.getMessage()));
         } catch (IllegalArgumentException e) {

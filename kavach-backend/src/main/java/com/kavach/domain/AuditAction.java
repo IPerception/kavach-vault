@@ -16,5 +16,12 @@ public enum AuditAction {
     LOGIN,
     LOGOUT,
     LOGIN_FAILED,
-    PASSWORD_CHANGED
+    PASSWORD_CHANGED,
+
+    // Document events (not tied to a credential)
+    DOCUMENT_UPLOADED,
+    DOCUMENT_VIEWED,
+    DOCUMENT_DOWNLOADED,
+    DOCUMENT_DELETED,
+    DOCUMENT_RESTORED
 }

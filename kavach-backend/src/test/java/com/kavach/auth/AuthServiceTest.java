@@ -2,6 +2,7 @@ package com.kavach.auth;
 
 import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.KeyDerivationService;
+import com.kavach.crypto.MasterKeyLock;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
 import com.kavach.domain.Credential;
@@ -13,6 +14,7 @@ import com.kavach.event.AuditEvent;
 import com.kavach.exception.InvalidCredentialsException;
 import com.kavach.exception.VaultAlreadyInitializedException;
 import com.kavach.repository.CredentialRepository;
+import com.kavach.repository.DocumentRepository;
 import com.kavach.repository.VaultUserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,7 @@ class AuthServiceTest {
     @Mock ApplicationEventPublisher eventPublisher;
     @Mock CredentialRepository credentialRepository;
     @Mock EncryptionService encryptionService;
+    @Mock DocumentRepository documentRepository;
 
     private AuthService authService;
 
@@ -52,7 +55,8 @@ class AuthServiceTest {
     void setUp() {
         authService = new AuthService(userRepository, passwordEncoder,
                 keyDerivationService, sessionKeyStore, eventPublisher,
-                credentialRepository, encryptionService);
+                credentialRepository, encryptionService, documentRepository,
+                new MasterKeyLock(), com.kavach.TestTransactions.noop());
     }
 
     @Test
@@ -225,7 +229,8 @@ class AuthServiceTest {
         EncryptionService crypto = new EncryptionService();
         AuthService service = new AuthService(userRepository, passwordEncoder,
                 keyDerivationService, sessionKeyStore, eventPublisher,
-                credentialRepository, crypto);
+                credentialRepository, crypto, documentRepository,
+                new MasterKeyLock(), com.kavach.TestTransactions.noop());
 
         byte[] oldKey = new byte[32];
         byte[] newKey = new byte[32];
@@ -283,5 +288,84 @@ class AuthServiceTest {
                 .email("alice@example.com")
                 .createdAt(LocalDateTime.now())
                 .build();
+    }
+
+    @Test
+    void changePassword_reWrapsDocumentDeksUnderTheNewKeyAndLeavesEverythingElseAlone() {
+        List<byte[]> unwrapped = new java.util.ArrayList<>();
+        EncryptionService real = new EncryptionService() {
+            @Override
+            public byte[] decrypt(byte[] blob, javax.crypto.SecretKey key) {
+                byte[] out = super.decrypt(blob, key);
+                unwrapped.add(out);
+                return out;
+            }
+        };
+        AuthService service = new AuthService(userRepository, passwordEncoder, keyDerivationService,
+                sessionKeyStore, eventPublisher, credentialRepository, real, documentRepository,
+                new MasterKeyLock(), com.kavach.TestTransactions.noop());
+
+        VaultUser user = buildUser();
+        byte[] oldKeyBytes = new byte[32];
+        byte[] newKeyBytes = new byte[32];
+        java.util.Arrays.fill(oldKeyBytes, (byte) 1);
+        java.util.Arrays.fill(newKeyBytes, (byte) 2);
+        javax.crypto.SecretKey oldKey = new SecretKeySpec(oldKeyBytes, "AES");
+        javax.crypto.SecretKey newKey = new SecretKeySpec(newKeyBytes, "AES");
+
+        byte[] dek = real.generateDek();
+        byte[] dekCopy = dek.clone();
+        byte[] titleBlob = real.encrypt("title".getBytes(), real.bytesToKey(dek));
+        byte[] titleBlobBefore = titleBlob.clone();
+        com.kavach.domain.Document document = com.kavach.domain.Document.builder()
+                .id(7L).user(user).titleEncrypted(titleBlob).mimeType("application/pdf").sizeBytes(10)
+                .fileId("a".repeat(32)).dekEncrypted(real.encrypt(dek, oldKey))
+                .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
+        unwrapped.clear();
+
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        when(keyDerivationService.deriveKey(eq("Password1!"), any())).thenReturn(oldKeyBytes.clone());
+        when(keyDerivationService.generateSalt()).thenReturn(new byte[16]);
+        when(keyDerivationService.deriveKey(eq("NewPass1!"), any())).thenReturn(newKeyBytes.clone());
+        when(credentialRepository.findAllByUser(user)).thenReturn(List.of());
+        when(documentRepository.findByUserIdOrderByUpdatedAtDesc(1L)).thenReturn(List.of(document));
+        when(passwordEncoder.encode("NewPass1!")).thenReturn("$2a$newhashed");
+
+        service.changePassword(new ChangePasswordRequest("Password1!", "NewPass1!"), "alice");
+
+        // The wrapped DEK now opens under the new key, to the same DEK, and was saved.
+        assertThat(real.decrypt(document.getDekEncrypted(), newKey)).isEqualTo(dekCopy);
+        verify(documentRepository).saveAll(List.of(document));
+        // Title, type, size, file id and timestamps are not touched: only the wrapped DEK moves.
+        assertThat(document.getTitleEncrypted()).isEqualTo(titleBlobBefore);
+        assertThat(document.getMimeType()).isEqualTo("application/pdf");
+        assertThat(document.getFileId()).isEqualTo("a".repeat(32));
+        // The unwrapped DEK (first decrypt call) was zeroed once re-wrapped.
+        assertThat(unwrapped.get(0)).containsOnly((byte) 0);
+    }
+
+    @Test
+    void changePassword_zeroesTheUnwrappedCredentialDek() {
+        VaultUser user = buildUser();
+        Credential credential = Credential.builder()
+                .id(1L).user(user).purpose("Gmail").username("alice")
+                .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
+                .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
+        byte[] unwrappedDek = new byte[]{9, 9, 9, 9};
+
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        when(keyDerivationService.deriveKey(eq("Password1!"), any())).thenReturn(new byte[32]);
+        when(keyDerivationService.generateSalt()).thenReturn(new byte[16]);
+        when(keyDerivationService.deriveKey(eq("NewPass1!"), any())).thenReturn(new byte[32]);
+        when(credentialRepository.findAllByUser(user)).thenReturn(List.of(credential));
+        when(encryptionService.decrypt(any(), any())).thenReturn(unwrappedDek);
+        when(encryptionService.encrypt(any(), any())).thenReturn(new byte[60]);
+        when(passwordEncoder.encode("NewPass1!")).thenReturn("$2a$newhashed");
+
+        authService.changePassword(new ChangePasswordRequest("Password1!", "NewPass1!"), "alice");
+
+        assertThat(unwrappedDek).containsOnly((byte) 0);
     }
 }

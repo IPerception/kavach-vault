@@ -60,7 +60,8 @@ class CredentialServiceTest {
     void setUp() {
         credentialService = new CredentialService(
                 credentialRepository, userRepository, encryptionService,
-                sessionKeyStore, credentialMapper, eventPublisher, JsonMapper.builder().build(), hibpService);
+                sessionKeyStore, credentialMapper, eventPublisher, JsonMapper.builder().build(), hibpService,
+                new com.kavach.crypto.MasterKeyLock(), com.kavach.TestTransactions.noop());
         testUser = VaultUser.builder()
                 .id(1L).username("alice").email("alice@example.com")
                 .masterPasswordHash("$2a$hashed").pbkdf2Salt(new byte[16])

@@ -199,8 +199,10 @@
                 <configuration>
                     <!-- Mockito 5 on JDK 21+ (incl. 25) cannot self-attach. Load mockito-core
                          as a Java agent so the inline mock maker works without warnings.
-                         ${org.mockito:mockito-core:jar} is set by dependency:properties. -->
-                    <argLine>-javaagent:${org.mockito:mockito-core:jar} --enable-native-access=ALL-UNNAMED</argLine>
+                         ${org.mockito:mockito-core:jar} is set by dependency:properties.
+                         user.home points under target/ so no test can touch the real
+                         ~/.kavach, even through code that bypasses Spring properties. -->
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} --enable-native-access=ALL-UNNAMED -Duser.home=${project.build.directory}/test-home</argLine>
                 </configuration>
             </plugin>
             <plugin>

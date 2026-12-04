@@ -2,6 +2,7 @@ package com.kavach.credential;
 
 import com.kavach.crypto.CryptoException;
 import com.kavach.crypto.EncryptionService;
+import com.kavach.crypto.MasterKeyLock;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
 import com.kavach.domain.Credential;
@@ -27,6 +28,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
@@ -42,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.Lock;
 import java.util.stream.Collectors;
 
 @Service
@@ -55,6 +58,8 @@ public class CredentialService {
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
     private final HibpService hibpService;
+    private final MasterKeyLock masterKeyLock;
+    private final TransactionTemplate transactionTemplate;
 
     public CredentialService(CredentialRepository credentialRepository,
                              VaultUserRepository userRepository,
@@ -63,7 +68,11 @@ public class CredentialService {
                              CredentialMapper credentialMapper,
                              ApplicationEventPublisher eventPublisher,
                              ObjectMapper objectMapper,
-                             HibpService hibpService) {
+                             HibpService hibpService,
+                             MasterKeyLock masterKeyLock,
+                             TransactionTemplate transactionTemplate) {
+        this.masterKeyLock = masterKeyLock;
+        this.transactionTemplate = transactionTemplate;
         this.credentialRepository = credentialRepository;
         this.userRepository = userRepository;
         this.encryptionService = encryptionService;
@@ -74,8 +83,11 @@ public class CredentialService {
         this.hibpService = hibpService;
     }
 
-    @Transactional
     public CredentialSummaryDto create(CreateCredentialRequest request, String username) {
+        return withMasterKeyStable(() -> transactionTemplate.execute(status -> createRow(request, username)));
+    }
+
+    private CredentialSummaryDto createRow(CreateCredentialRequest request, String username) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
 
@@ -110,8 +122,11 @@ public class CredentialService {
         return credentialMapper.toSummaryDto(credential);
     }
 
-    @Transactional
     public CredentialSummaryDto createNote(CreateNoteRequest request, String username) {
+        return withMasterKeyStable(() -> transactionTemplate.execute(status -> createNoteRow(request, username)));
+    }
+
+    private CredentialSummaryDto createNoteRow(CreateNoteRequest request, String username) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
 
@@ -161,8 +176,11 @@ public class CredentialService {
         return credentialMapper.toSummaryDtoList(credentials);
     }
 
-    @Transactional
     public CredentialSummaryDto update(Long id, UpdateCredentialRequest request, String username) {
+        return withMasterKeyStable(() -> transactionTemplate.execute(status -> updateRow(id, request, username)));
+    }
+
+    private CredentialSummaryDto updateRow(Long id, UpdateCredentialRequest request, String username) {
         VaultUser user = loadUser(username);
         Credential credential = findOwnedCredential(id, user);
 
@@ -245,6 +263,11 @@ public class CredentialService {
     }
 
     public ImportResult importVault(ImportRequest request, String username) {
+        // Writes DEKs wrapped under the master key: hold the key stable (see MasterKeyLock).
+        return withMasterKeyStable(() -> importRows(request, username));
+    }
+
+    private ImportResult importRows(ImportRequest request, String username) {
         if (request.getVersion() != 1) {
             throw new IllegalArgumentException("Unsupported export version: " + request.getVersion());
         }
@@ -373,6 +396,22 @@ public class CredentialService {
                     .build());
         }
         return results;
+    }
+
+    /**
+     * Runs a create / update with the master-key read lock held from before the key is fetched
+     * until the transaction has committed, so a concurrent master password change cannot
+     * leave a DEK wrapped under the old key. The lock is taken BEFORE the transaction opens
+     * (see MasterKeyLock).
+     */
+    private <T> T withMasterKeyStable(java.util.function.Supplier<T> action) {
+        Lock keyLock = masterKeyLock.readLock();
+        keyLock.lock();
+        try {
+            return action.get();
+        } finally {
+            keyLock.unlock();
+        }
     }
 
     private boolean passwordDiffers(Credential credential, byte[] newPassword, SecretKey masterKey) {
