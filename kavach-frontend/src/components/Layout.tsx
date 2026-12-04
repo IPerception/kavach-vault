@@ -1,9 +1,11 @@
 import { useEffect, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Home, ListChecks, LockKeyhole, Plus, Settings } from 'lucide-react'
+import { Activity, FileText, Home, ListChecks, LockKeyhole, Plus, Settings } from 'lucide-react'
 import { useKavachStore } from '../store/useKavachStore'
 import { useInactivityWatcher } from '../hooks/useInactivityWatcher'
 import { useVaultAttention } from '../hooks/useVaultAttention'
+import { listDocuments } from '../api/documents'
 import { tagCounts } from '../lib/attention'
 import { itemLinkState } from '../lib/itemRoutes'
 import { AutoLockTimer } from './AutoLockTimer'
@@ -64,6 +66,8 @@ export function Layout() {
   const { pathname, search } = location
   const navigate = useNavigate()
   const { credentials, summary } = useVaultAttention()
+  // Same query (and cache) as the Documents screen, so the count costs no extra request there.
+  const { data: documents } = useQuery({ queryKey: ['documents'], queryFn: listDocuments })
 
   const tags = tagCounts(credentials)
   const activeTag = pathname === '/dashboard' ? new URLSearchParams(search).get('tag') : null
@@ -111,6 +115,7 @@ export function Layout() {
 
           <div className="flex flex-col gap-0.5">
             <NavItem to="/dashboard" icon={<Home className={iconClass} aria-hidden="true" />} label="Vault" count={credentials.length} />
+            <NavItem to="/documents" icon={<FileText className={iconClass} aria-hidden="true" />} label="Documents" count={documents?.length} />
             <NavItem
               to="/health"
               icon={<Activity className={iconClass} aria-hidden="true" />}

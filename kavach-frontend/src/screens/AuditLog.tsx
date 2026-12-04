@@ -11,6 +11,20 @@ const ACTION_BADGE: Record<string, BadgeVariant> = {
   UPDATE: 'warning',
   DELETE: 'danger',
   VIEW: 'default',
+  DOCUMENT_UPLOADED: 'success',
+  DOCUMENT_VIEWED: 'default',
+  DOCUMENT_DOWNLOADED: 'default',
+  DOCUMENT_DELETED: 'danger',
+  DOCUMENT_RESTORED: 'warning',
+}
+
+// Document actions are long; the rest are shown as the backend names them.
+const ACTION_LABEL: Record<string, string> = {
+  DOCUMENT_UPLOADED: 'Doc uploaded',
+  DOCUMENT_VIEWED: 'Doc viewed',
+  DOCUMENT_DOWNLOADED: 'Doc downloaded',
+  DOCUMENT_DELETED: 'Doc deleted',
+  DOCUMENT_RESTORED: 'Doc restored',
 }
 
 export function AuditLog() {
@@ -38,11 +52,13 @@ export function AuditLog() {
         <ul className="divide-y divide-border">
           {entries.map((entry) => (
             <li key={entry.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-row-hover">
-              <Badge variant={ACTION_BADGE[entry.action] ?? 'default'} className="w-20 shrink-0 justify-center">
-                {entry.action}
+              <Badge variant={ACTION_BADGE[entry.action] ?? 'default'} className="w-28 shrink-0 justify-center whitespace-nowrap">
+                {ACTION_LABEL[entry.action] ?? entry.action}
               </Badge>
               <span className="min-w-0 flex-1 truncate text-sm text-text">
-                {entry.purpose ?? <span className="text-muted">Account</span>}
+                {entry.purpose ?? (
+                  <span className="text-muted">{entry.action.startsWith('DOCUMENT_') ? 'Document' : 'Account'}</span>
+                )}
               </span>
               <time dateTime={entry.timestamp} className="shrink-0 font-mono text-2xs text-muted">
                 {new Date(entry.timestamp).toLocaleString()}

@@ -4,6 +4,7 @@ import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.VaultUser;
 import com.kavach.dto.TotpSetupResponse;
+import com.kavach.exception.CodeAlreadyUsedException;
 import com.kavach.exception.InvalidOtpException;
 import com.kavach.exception.TooManyCodeAttemptsException;
 import com.kavach.repository.VaultUserRepository;
@@ -207,7 +208,24 @@ class TotpServiceTest {
         codeIsFromStep("111111", 50);
 
         assertThat(totpService.isValidCode("111111", "alice")).isTrue();
-        assertThat(totpService.isValidCode("111111", "alice")).isFalse();
+        assertThatThrownBy(() -> totpService.isValidCode("111111", "alice"))
+                .isInstanceOf(CodeAlreadyUsedException.class)
+                .isInstanceOf(InvalidOtpException.class);
+    }
+
+    @Test
+    void isValidCode_replayedCode_doesNotCountAsAFailure() {
+        stubStoredSecret();
+        codeIsFromStep("111111", 50);
+        assertThat(totpService.isValidCode("111111", "alice")).isTrue();
+
+        // Ten replays of the user's own valid code must never trigger the five-failure lockout.
+        for (int i = 0; i < 10; i++) {
+            assertThatThrownBy(() -> totpService.isValidCode("111111", "alice"))
+                    .isInstanceOf(CodeAlreadyUsedException.class);
+        }
+        codeIsFromStep("222222", 51);
+        assertThat(totpService.isValidCode("222222", "alice")).isTrue();
     }
 
     @Test
@@ -219,8 +237,8 @@ class TotpServiceTest {
 
         assertThat(totpService.isValidCode("111111", "alice")).isTrue();
         assertThat(totpService.isValidCode("222222", "alice")).isTrue();
-        assertThat(totpService.isValidCode("000049", "alice")).isFalse();
-        assertThat(totpService.isValidCode("111111", "alice")).isFalse();
+        assertThatThrownBy(() -> totpService.isValidCode("000049", "alice")).isInstanceOf(CodeAlreadyUsedException.class);
+        assertThatThrownBy(() -> totpService.isValidCode("111111", "alice")).isInstanceOf(CodeAlreadyUsedException.class);
     }
 
     @Test
@@ -237,7 +255,7 @@ class TotpServiceTest {
 
         // The vault now has a stored secret; the same code must not reveal anything.
         testUser.setTotpSecretEncrypted(new byte[]{1, 2, 3});
-        assertThat(totpService.isValidCode("111111", "alice")).isFalse();
+        assertThatThrownBy(() -> totpService.isValidCode("111111", "alice")).isInstanceOf(CodeAlreadyUsedException.class);
     }
 
     @Test
@@ -247,14 +265,22 @@ class TotpServiceTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             CountDownLatch go = new CountDownLatch(1);
-            Future<Boolean> a = pool.submit(() -> { go.await(); return totpService.isValidCode("111111", "alice"); });
-            Future<Boolean> b = pool.submit(() -> { go.await(); return totpService.isValidCode("111111", "alice"); });
+            Future<Boolean> a = pool.submit(() -> { go.await(); return attempt(); });
+            Future<Boolean> b = pool.submit(() -> { go.await(); return attempt(); });
             go.countDown();
 
             int accepted = (a.get() ? 1 : 0) + (b.get() ? 1 : 0);
             assertThat(accepted).isEqualTo(1);
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    private boolean attempt() {
+        try {
+            return totpService.isValidCode("111111", "alice");
+        } catch (CodeAlreadyUsedException e) {
+            return false;
         }
     }
 

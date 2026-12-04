@@ -197,7 +197,12 @@ All errors return RFC 7807 `ProblemDetail` from `GlobalExceptionHandler` (`@Cont
 
 SQLite (`kavach.db`) with WAL mode (`PRAGMA journal_mode=WAL`) enabled at init to prevent read/write locking. Schema versioned with Liquibase.
 
-Tables: `vault_user`, `credential`, `audit_log`, `app_config`.
+Tables: `vault_user`, `credential`, `document`, `audit_log`, `app_config`.
+
+Encrypted document files live beside the database in `~/.kavach/documents/<fileId>.kvdoc`
+(orphans quarantined in `documents/orphaned/`); backups mirror them to
+`<destination>/kavach-documents/`. See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md and
+docs/BACKUP.md (full-restore procedure).
 
 SMTP credentials and port config live in `app_config` (encrypted with master key), **not** in `application.properties`.
 
@@ -207,8 +212,12 @@ SMTP credentials and port config live in `app_config` (encrypted with master key
 - Secrets (`byte[]`/`char[]`) must be zeroed after use — verify `SessionKeyStore.clear()` is called on every exit path (logout, lock, shutdown hook).
 - TOTP validation uses the samstevens library via `TotpService.isValidCode()` — never compare TOTP codes with `String.equals()`.
 - Every value encrypted directly under the master key must be re-wrapped in `AuthService.changePassword`, in one `@Transactional` unit: credential DEKs, document DEKs, `vault_user.totp_secret_encrypted`. A feature that adds another such value must re-wrap it there and extend the real-crypto test. The method holds the `MasterKeyLock` write lock (taken before the transaction); uploads, renames and credential create/update hold the read lock.
-- Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; connect-src 'self' https://api.github.com`
-  (the GitHub entry is for the update check only; never add `unsafe-eval`/`unsafe-inline`).
+- Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; img-src 'self' blob:; object-src 'none'; connect-src 'self' https://api.github.com`
+  (the GitHub entry is for the update check only; never add `unsafe-eval`/`unsafe-inline`/
+  `wasm-unsafe-eval`). `img-src blob:` is for the document image viewer and `object-src 'none'`
+  blocks plugins; the pdf.js worker is a same-origin file under `/pdfjs/` (copied by
+  `kavach-frontend/scripts/copy-pdfjs-assets.mjs`), covered by `default-src 'self'`, so there is
+  no `worker-src`. pdf.js runs with `useWasm:false` and `disableFontFace:true`.
   The style nonce exists because Radix dialogs lock scrolling via react-remove-scroll-bar,
   which injects a `<style>` tag at runtime. `SpaController` serves index.html itself and
   replaces `__CSP_NONCE__` in its `csp-nonce` meta tag; `src/cspNonce.ts` hands it to
@@ -353,7 +362,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A shipped in v1.4.1 (#60); PRs B (backend) and C (frontend) built, awaiting the owner's manual test
+### 1. Encrypted documents (PDFs and images) -- NEXT, design done (docs/notes/documents-plan.md); PR A shipped in v1.4.1 (#60); PRs B (backend) and C (frontend) manually tested by the owner 2026-12-04, in review
 Owner request 2026-11-25: store documents in the vault in encrypted form and render them
 inside Kavach; mostly PDFs and image files. Large feature: start with the
 software-architect agent. Open questions for the design: storage (BLOBs in kavach.db vs

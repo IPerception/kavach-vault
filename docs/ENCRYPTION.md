@@ -238,3 +238,31 @@ SessionKeyStore.clear() is called on every exit path:
 | Plaintext password    | RAM only          | char[], cleared after 60s     |
 | Encrypted password    | credential table  | AES-256-GCM ciphertext        |
 | SMTP credentials      | app_config table  | AES-256-GCM ciphertext        |
+| Document file         | documents/<id>.kvdoc | AES-256-GCM ciphertext (own DEK) |
+| Document title        | document table    | AES-256-GCM ciphertext (document DEK) |
+| Document DEK          | document table    | Wrapped by the master key     |
+| Document mime type, size | document table | Plain (the size is visible from the file length anyway) |
+
+## Documents
+
+Documents use the same two-level hierarchy as credentials, with one DEK per document:
+
+```
+Master Key + IV1 -> AES-256-GCM -> wrapped document DEK (document.dek_encrypted)
+Document DEK + IV2 -> AES-256-GCM -> the file (documents/<fileId>.kvdoc)
+Document DEK + IV3 -> AES-256-GCM -> the title (document.title_encrypted)
+```
+
+- The title is encrypted under the document's own DEK, not the master key, so a master
+  password change re-wraps only `dek_encrypted` (the `.kvdoc` files and titles are not
+  touched). Listing documents unwraps each DEK once and decrypts a short title.
+- `mime_type` and `size_bytes` are plaintext columns. The original file name is never stored.
+- With one random DEK per document, no associated data is needed: a `.kvdoc` swapped under
+  another row fails the GCM tag check under that row's DEK.
+- Encryption is single-shot AES-GCM (the whole file in memory), which bounds files to 50 MB
+  and the packaged JVM runs with a 512 MB heap for it. Buffers holding plaintext are zeroed
+  in `finally` blocks.
+- Plaintext never touches disk: multipart uploads stay in memory (the spool threshold is above
+  the size limit), and the browser holds decrypted bytes only as an in-memory Blob.
+- Backups contain the wrapped DEKs and the encrypted titles, so a backup restores only
+  with the master password (and TOTP secret) that were current when it was made.

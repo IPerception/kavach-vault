@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { revealPassword } from '../api/credentials'
+import { otpErrorMessage } from '../lib/otpErrors'
 
 type OtpFlowState = 'idle' | 'awaiting-code' | 'revealing' | 'revealed'
 
@@ -39,8 +40,8 @@ export function useOtpFlow(credentialId: number) {
 
 function extractErrorMessage(err: unknown): string | null {
   if (err && typeof err === 'object' && 'response' in err) {
-    const response = (err as { response?: { data?: { detail?: string } } }).response
-    return response?.data?.detail ?? null
+    const response = (err as { response?: { status?: number; data?: { detail?: string; code?: string } } }).response
+    return otpErrorMessage(response?.status, response?.data?.code) ?? response?.data?.detail ?? null
   }
   return null
 }

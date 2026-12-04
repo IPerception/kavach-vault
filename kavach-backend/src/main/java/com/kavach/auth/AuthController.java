@@ -65,8 +65,13 @@ public class AuthController {
     }
 
     @GetMapping("/status")
-    public ResponseEntity<Map<String, Boolean>> vaultStatus() {
-        return ResponseEntity.ok(Map.of("initialized", authService.isVaultInitialized()));
+    public ResponseEntity<Map<String, Object>> vaultStatus() {
+        // vaultId is public like "initialized": a non-secret id the lock screen uses to
+        // remember the username per vault (see AuthService.vaultId).
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("initialized", authService.isVaultInitialized());
+        authService.vaultId().ifPresent(id -> body.put("vaultId", id));
+        return ResponseEntity.ok(body);
     }
 
     @PutMapping("/change-password")

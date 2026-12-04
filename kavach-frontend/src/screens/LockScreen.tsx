@@ -8,11 +8,14 @@ import { useKavachStore } from '../store/useKavachStore'
 import { BrandHero } from '../components/BrandHero'
 import { Input } from '../components/ui/Input'
 import { Button } from '../components/ui/Button'
+import { rememberedUsername, rememberUsername, useVaultStatus } from '../lib/rememberedUser'
 
 export function LockScreen() {
   const navigate = useNavigate()
   const { unlock } = useKavachStore()
-  const storedUsername = localStorage.getItem('kavach_username') ?? ''
+  const { data: vaultStatus } = useVaultStatus()
+  const vaultId = vaultStatus?.vaultId
+  const storedUsername = rememberedUsername(vaultId)
 
   const schema = z.object({
     username: storedUsername ? z.string().optional() : z.string().min(1, 'Required'),
@@ -33,9 +36,9 @@ export function LockScreen() {
       return login({ username, password: data.masterPassword })
     },
     onSuccess: (_result, data) => {
-      // Remember who unlocked, so the next lock screen greets them and skips the username
-      // field. Setup stores it too, but localStorage is per origin (dev :5173 vs :8080).
-      if (!storedUsername && data.username) localStorage.setItem('kavach_username', data.username)
+      // Remember who unlocked this vault, so the next lock screen greets them and skips the
+      // username field (kept per vault, see lib/rememberedUser.ts).
+      if (!storedUsername && data.username) rememberUsername(vaultId, data.username)
       unlock()
       navigate('/dashboard')
     },

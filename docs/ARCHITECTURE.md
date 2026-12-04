@@ -356,3 +356,72 @@ Rejected alternatives:
 "Needs attention" combines weak (score <= 1) with stale passwords: password age is
 `passwordChangedAt` (only set when the password itself changes), falling back to
 `updatedAt`, compared with the user's expiry setting (default 90 days).
+
+## 10. Encrypted Documents
+
+PDFs and images (PDF, PNG, JPEG, GIF, WebP; 50 MB each, chosen by magic bytes, never by
+file name) are stored encrypted beside the database, not inside it.
+
+**Layout on disk** (`~/.kavach/` by default, `kavach.data.dir`):
+
+```
+kavach.db                        document rows: encrypted title, mime type, size, file id, wrapped DEK
+documents/<fileId>.kvdoc         AES-256-GCM ciphertext of the file (fileId = 32 lowercase hex)
+documents/<fileId>.kvdoc.tmp     in-flight write, removed on startup
+documents/orphaned/              quarantine for .kvdoc files no row references
+```
+
+The original file name is never stored or logged; the browser sends a generic part name and
+a separate title field.
+
+**Write ordering.** The database and the folder are two sources of truth, so order
+matters and nothing holds a DB connection during file I/O:
+
+1. Sniff the type, create a DEK, encrypt the file and the title in memory.
+2. Write `<fileId>.kvdoc.tmp`, fsync, atomic rename to `.kvdoc`.
+3. Insert the row (its own short transaction). If the insert fails, delete the `.kvdoc`.
+4. Delete: remove the row first, then the file. A failed file delete is logged only.
+5. Rename touches the database only (title and `updated_at`); the `.kvdoc` is unchanged.
+
+A crash between steps 2 and 3 leaves an undecryptable orphan, which is harmless.
+
+**Reconciliation (on startup).** `*.kvdoc.tmp` files older than the JVM start are deleted.
+A `.kvdoc` that no row references (and that predates the JVM start) is moved to
+`documents/orphaned/`, never deleted: a wrong, reset or older database must not be able to
+wipe gigabytes that another database could still decrypt. Quarantine is cleared by hand.
+A row whose file is missing is not an error at startup: the list endpoint computes
+`fileMissing` live, and open/download answer 409 `DOCUMENT_FILE_MISSING` without asking
+for a code. A row whose key or title cannot be decrypted is listed as `unreadable` with a
+placeholder title so it cannot hide the rest of the list; it can only be deleted.
+
+**Backup mirror.** A backup (startup when a destination is set, or "Back up now") does a
+`VACUUM INTO` snapshot to `kavach-backup-<yyyyMMdd-HHmmss>.db.part`, copies every `.kvdoc`
+that snapshot references into `<destination>/kavach-documents/` (only if absent or of a
+different size), then renames the snapshot into place and keeps the newest 5. A live file
+that is missing is counted (`documentsMissing`) and its older mirror copy is kept. A mirror
+file is pruned only when none of the 5 kept databases and not the live database references
+it, so deleting a document leaves its backup copy until the backups rotate; if any kept
+database cannot be read, nothing is pruned. "Restore from backup" on one document copies the
+mirror file back after verifying it decrypts under the row's DEK. Full restore:
+[BACKUP.md](BACKUP.md).
+
+**TOTP rules.** Every open and every download takes a code (`POST /api/documents/{id}/content`
+and `/download`). Codes are single use everywhere (reveal, open, download): the server
+accepts a code only if its 30 s time step is newer than the last one accepted for that
+user, so viewing and then downloading needs the next code. A replay of an already-used
+valid code answers 401 with `code: CODE_ALREADY_USED` and is not counted as a failure; wrong
+codes are limited to 5 per 5 minutes per user (429, even for a correct code during the
+lockout), plus a per-IP bucket on these endpoints. Both are in memory and reset on restart.
+
+**Master-key lock.** `MasterKeyLock` (read/write): a master password change takes the write
+lock while it re-wraps every credential DEK, document DEK and the TOTP secret; uploads,
+renames and credential saves take the read lock, so nothing is ever wrapped under a key that
+is replaced mid-operation. `.kvdoc` files are not touched by a password change.
+
+**Browser.** The decrypted bytes live only in memory (Blob -> object URL / pdf.js document)
+and are released when the viewer closes or the vault locks (the whole private tree
+unmounts; wheel scrolling counts as activity for the inactivity lock). pdf.js is loaded on
+demand; its worker, cmaps and standard fonts are same-origin files under `/pdfjs/` (copied
+from `node_modules` by `scripts/copy-pdfjs-assets.mjs`), run with `useWasm: false` and
+`disableFontFace: true`, and draw to a canvas only. The CSP gained only `img-src 'self' blob:`
+and `object-src 'none'`; workers fall under `default-src 'self'`.

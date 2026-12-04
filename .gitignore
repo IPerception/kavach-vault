@@ -16,6 +16,8 @@ dist/
 kavach-frontend/node/
 kavach-frontend/node_modules/
 kavach-frontend/dist/
+# Copied from node_modules/pdfjs-dist by scripts/copy-pdfjs-assets.mjs
+kavach-frontend/public/pdfjs/
 kavach-frontend/coverage/
 kavach-frontend/**/*.tsbuildinfo
 

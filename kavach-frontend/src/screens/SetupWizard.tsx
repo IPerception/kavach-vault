@@ -2,10 +2,10 @@ import { useState, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SmartphoneNfc, RefreshCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { register as registerVault, login as loginUser, setupTotp, confirmTotp } from '../api/auth'
+import { register as registerVault, login as loginUser, setupTotp, confirmTotp, getVaultStatus } from '../api/auth'
 import { useKavachStore } from '../store/useKavachStore'
 import { BrandHero } from '../components/BrandHero'
 import { IconButton } from '../components/ui/IconButton'
@@ -13,6 +13,7 @@ import { Input } from '../components/ui/Input'
 import { Button } from '../components/ui/Button'
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter'
 import type { TotpSetupData } from '../api/types'
+import { rememberUsername } from '../lib/rememberedUser'
 
 const strongPassword = z
   .string()
@@ -38,6 +39,7 @@ type FormValues = z.infer<typeof schema>
 
 export function SetupWizard() {
   const { unlock } = useKavachStore()
+  const queryClient = useQueryClient()
   const [step, setStep] = useState<'register' | 'totp'>('register')
   const [totpData, setTotpData] = useState<TotpSetupData | null>(null)
   const [savedUsername, setSavedUsername] = useState('')
@@ -77,8 +79,13 @@ export function SetupWizard() {
         username={savedUsername}
         onReset={() => resetTotpMutation.mutate()}
         onComplete={() => {
-          localStorage.setItem('kavach_username', savedUsername)
-          unlock()
+          // The vault now exists: refresh the status (it carries the new vaultId) and
+          // remember the username for this vault. Unlock regardless of the outcome.
+          void queryClient
+            .fetchQuery({ queryKey: ['vault-status'], queryFn: getVaultStatus, staleTime: 0 })
+            .then((status) => rememberUsername(status.vaultId, savedUsername))
+            .catch(() => undefined)
+            .finally(() => unlock())
         }}
       />
     )

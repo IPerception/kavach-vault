@@ -62,9 +62,24 @@ class SecurityHeadersFilterTest {
     }
 
     @Test
-    void cspNeverAllowsEvalOrInlineScript() {
+    void cspHasExactlyTheExpectedDirectives() {
+        String nonce = styleNonce(response);
+        assertThat(response.getHeader("Content-Security-Policy")).isEqualTo(
+                "default-src 'self'; style-src 'self' 'nonce-" + nonce + "'; "
+                        + "img-src 'self' blob:; object-src 'none'; "
+                        + "connect-src 'self' https://api.github.com");
+    }
+
+    @Test
+    void cspAllowsBlobImagesForTheDocumentViewerAndNoPlugins() {
+        assertThat(cspDirectives()).contains("img-src 'self' blob:", "object-src 'none'");
+    }
+
+    @Test
+    void cspNeverAllowsEvalWasmOrInlineScript() {
         String csp = response.getHeader("Content-Security-Policy");
-        assertThat(csp).doesNotContain("unsafe-eval").doesNotContain("unsafe-inline");
+        assertThat(csp).doesNotContain("unsafe-eval").doesNotContain("unsafe-inline")
+                .doesNotContain("wasm-unsafe-eval").doesNotContain("script-src").doesNotContain("worker-src");
     }
 
     @Test

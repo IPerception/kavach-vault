@@ -44,6 +44,23 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void codeAlreadyUsed_returns401WithCode() {
+        ProblemDetail problem = new GlobalExceptionHandler().handleCodeAlreadyUsed(new CodeAlreadyUsedException());
+
+        assertThat(problem.getStatus()).isEqualTo(401);
+        assertThat(problem.getProperties()).containsEntry("code", "CODE_ALREADY_USED");
+        assertThat(problem.getDetail()).isEqualTo("This code was already used. Wait for the next one.");
+    }
+
+    @Test
+    void invalidOtp_returns401WithoutCode() {
+        ProblemDetail problem = new GlobalExceptionHandler().handleInvalidOtp(new InvalidOtpException());
+
+        assertThat(problem.getStatus()).isEqualTo(401);
+        assertThat(problem.getProperties()).isNull();
+    }
+
+    @Test
     void documentNotFound_returns404() {
         ProblemDetail problem = new GlobalExceptionHandler().handleDocumentNotFound(new DocumentNotFoundException(5L));
 

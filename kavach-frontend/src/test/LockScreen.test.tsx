@@ -12,8 +12,12 @@ vi.mock('../api/auth', async (importOriginal) => ({
   login: vi.fn(),
 }))
 
-function renderLock() {
+const VAULT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+
+function renderLock(vaultId: string | undefined = VAULT) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  // App loads the status before showing the lock screen; seed the same cache entry.
+  client.setQueryData(['vault-status'], { initialized: true, vaultId })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -47,14 +51,14 @@ describe('LockScreen', () => {
   })
 
   it('greets a stored user and hides the username field', () => {
-    localStorage.setItem('kavach_username', 'prashu')
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
     renderLock()
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument()
     expect(screen.getByText('prashu')).toBeInTheDocument()
   })
 
   it('shows "Incorrect password" when login fails', async () => {
-    localStorage.setItem('kavach_username', 'prashu')
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
     vi.mocked(login).mockRejectedValue(new Error('401'))
     renderLock()
     await userEvent.type(screen.getByLabelText('Master password'), 'wrong')
@@ -64,7 +68,7 @@ describe('LockScreen', () => {
   })
 
   it('unlocks with the right password (Enter submits)', async () => {
-    localStorage.setItem('kavach_username', 'prashu')
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
     vi.mocked(login).mockResolvedValue({} as never)
     renderLock()
     await userEvent.type(screen.getByLabelText('Master password'), 'right{Enter}')
@@ -78,7 +82,7 @@ describe('LockScreen', () => {
     await userEvent.type(screen.getByLabelText('Username'), 'prashu')
     await userEvent.type(screen.getByLabelText('Master password'), 'right{Enter}')
     await waitFor(() => expect(useKavachStore.getState().status).toBe('unlocked'))
-    expect(localStorage.getItem('kavach_username')).toBe('prashu')
+    expect(localStorage.getItem(`kavach_username:${VAULT}`)).toBe('prashu')
   })
 
   it('does not remember a username when the unlock fails', async () => {
@@ -87,7 +91,27 @@ describe('LockScreen', () => {
     await userEvent.type(screen.getByLabelText('Username'), 'someone')
     await userEvent.type(screen.getByLabelText('Master password'), 'wrong{Enter}')
     expect(await screen.findByText('Incorrect password')).toBeInTheDocument()
+    expect(localStorage.getItem(`kavach_username:${VAULT}`)).toBeNull()
+  })
+
+  it('does not greet a user remembered for a different vault', () => {
+    // e.g. a test data dir and the real vault both served from https://localhost:8080
+    localStorage.setItem('kavach_username:ffffffffffffffffffffffffffffffff', 'someone-else')
+    renderLock()
+    expect(screen.getByLabelText('Username')).toBeInTheDocument()
+    expect(screen.queryByText('someone-else')).not.toBeInTheDocument()
+  })
+
+  it('ignores the old global key and removes it after an unlock', async () => {
+    localStorage.setItem('kavach_username', 'stale-name')
+    vi.mocked(login).mockResolvedValue({} as never)
+    renderLock()
+    expect(screen.getByLabelText('Username')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Username'), 'prashu')
+    await userEvent.type(screen.getByLabelText('Master password'), 'right{Enter}')
+    await waitFor(() => expect(useKavachStore.getState().status).toBe('unlocked'))
     expect(localStorage.getItem('kavach_username')).toBeNull()
+    expect(localStorage.getItem(`kavach_username:${VAULT}`)).toBe('prashu')
   })
 
   it('switches colour mode from the corner toggle', async () => {

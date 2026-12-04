@@ -88,6 +88,27 @@ class AuthControllerTest {
     }
 
     @Test
+    void status_beforeSetup_hasNoVaultId_afterSetup_hasAStableOne() throws Exception {
+        mockMvc.perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.initialized").value(false))
+                .andExpect(jsonPath("$.vaultId").doesNotExist());
+
+        register("alice", VALID_PASSWORD);
+
+        String first = mockMvc.perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.initialized").value(true))
+                .andExpect(jsonPath("$.vaultId").value(org.hamcrest.Matchers.matchesPattern("^[0-9a-f]{32}$")))
+                .andReturn().getResponse().getContentAsString();
+        String second = mockMvc.perform(get("/api/auth/status"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(second).isEqualTo(first);
+        // Non-secret: the username itself is never in the status response.
+        org.assertj.core.api.Assertions.assertThat(first).doesNotContain("alice");
+    }
+
+    @Test
     void login_validCredentials_returns200WithJwtCookie() throws Exception {
         register("alice", VALID_PASSWORD);
 

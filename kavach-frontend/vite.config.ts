@@ -15,7 +15,8 @@ export default defineConfig({
     // Kavach is served from the user's own machine (localhost), so one ~600 KB
     // bundle loads instantly and code-splitting would buy nothing. Raised only so
     // the default 500 KB advisory stops printing [ERROR] lines in the Maven build.
-    // Revisit if the bundle grows well past this.
+    // Revisit if the bundle grows well past this. pdf.js (~440 KB) is the exception: it is
+    // loaded on demand by the document viewer (lib/pdfjs.ts) and is its own chunk.
     chunkSizeWarningLimit: 800,
     // The CSP (default-src 'self') blocks data: URIs, which is what Vite inlines for
     // assets under 4 KB. Emit every asset as a file.

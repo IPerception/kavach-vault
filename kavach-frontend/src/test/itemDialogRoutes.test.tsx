@@ -39,6 +39,9 @@ vi.mock('../screens/Settings', () => ({ Settings: () => <p>settings screen</p> }
 vi.mock('../screens/AddCredential', () => ({ AddCredential: () => <StubForm title="New item" /> }))
 vi.mock('../screens/AddNote', () => ({ AddNote: () => <StubForm title="New note" /> }))
 vi.mock('../screens/EditCredential', () => ({ EditCredential: () => <StubForm title="Edit item" /> }))
+vi.mock('../screens/AddDocument', () => ({ AddDocument: () => <StubForm title="New document" /> }))
+vi.mock('../screens/EditDocument', () => ({ EditDocument: () => <StubForm title="Edit document" /> }))
+vi.mock('../screens/Documents', () => ({ Documents: () => <Opener name="documents" to="/add-document" /> }))
 vi.mock('../screens/EditNote', () => ({ EditNote: () => <StubForm title="Edit note" /> }))
 
 function renderAt(path: string) {
@@ -114,5 +117,17 @@ describe('item dialogs over the current screen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByText('dashboard screen')).toBeInTheDocument()
+  })
+
+  it('Upload opened from Documents stays over Documents and closes back to it', async () => {
+    renderAt('/documents')
+    await userEvent.click(screen.getByRole('link', { name: 'open /add-document' }))
+
+    expect(await screen.findByRole('dialog', { name: 'New document' })).toBeInTheDocument()
+    expect(screen.getByText('documents screen')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByText('documents screen')).toBeInTheDocument()
   })
 })
