@@ -392,7 +392,25 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Code signing for Kavach.exe -- required before sharing the download
+### 1. Start-up experience: open the browser, tray icon -- NEXT
+Owner agreed 2026-12-04. Double-clicking `Kavach.exe` shows nothing: jpackage builds it without
+`--win-console`, nothing in the app opens a browser, and there is no tray icon, so a new user
+cannot tell it is running and can only quit it from Task Manager. The landing page and README
+tell users to open `https://localhost:8080` by hand.
+- On startup, open the default browser at the URL PortSelector chose (`java.awt.Desktop.browse`).
+  Running `Kavach.exe` again while it is running should just open the browser again.
+- Tray icon (`java.awt.SystemTray`) with Open Kavach / Exit. Exit must run the normal shutdown
+  (SessionKeyStore cleared, as the shutdown hook does).
+- Spring Boot sets `java.awt.headless=true` by default (`SpringApplication.setHeadless`); both
+  need it false. The jlink image already has `java.desktop` (via `java.se`). Must degrade quietly
+  where there is no desktop (servers, CI, Linux without a tray).
+- Fix the launchers at the same time: `start.bat` / `start.sh` treat `kavach.port` as a port
+  number, but PortSelector writes a full URL (`https://127.0.0.1:8080`), so they open
+  `http://127.0.0.1:https://...`; their fallback URL is also `http://` although Kavach is HTTPS-only.
+  PortSelector's Javadoc mentions a system tray that does not exist yet.
+- Then update the install steps in README.md and docs/index.html.
+
+### 2. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -401,18 +419,18 @@ individuals in US/Canada, publisher = own name) or SignPath Foundation (free for
 publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
 only user; owner has not yet said whether they are in the US/Canada.
 
-### 2. OWASP Dependency-Check in CI
+### 3. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 3. Possibly dead email-OTP code
+### 4. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 4. Browser Extension
+### 5. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -431,13 +449,13 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 5. macOS Build
+### 6. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 6. Linux Build
+### 7. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 
