@@ -215,6 +215,66 @@ class AuthServiceTest {
         assertThat(credential.getUpdatedAt()).isEqualTo(updated);
     }
 
+    /**
+     * Real crypto with distinct old/new keys: everything that was encrypted under the old
+     * master key must decrypt under the new one. The mocked tests above cannot catch a value
+     * that is left out of the re-wrap (that is how the TOTP secret was missed).
+     */
+    @Test
+    void changePassword_realCrypto_everythingUnderOldMasterKeyOpensUnderNewKey() {
+        EncryptionService crypto = new EncryptionService();
+        AuthService service = new AuthService(userRepository, passwordEncoder,
+                keyDerivationService, sessionKeyStore, eventPublisher,
+                credentialRepository, crypto);
+
+        byte[] oldKey = new byte[32];
+        byte[] newKey = new byte[32];
+        java.util.Arrays.fill(oldKey, (byte) 1);
+        java.util.Arrays.fill(newKey, (byte) 2);
+        SecretKeySpec oldSpec = new SecretKeySpec(oldKey, "AES");
+        SecretKeySpec newSpec = new SecretKeySpec(newKey, "AES");
+
+        byte[] totpSecret = "JBSWY3DPEHPK3PXP".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] dek = crypto.generateDek();
+        VaultUser user = buildUser();
+        user.setTotpSecretEncrypted(crypto.encrypt(totpSecret, oldSpec));
+        Credential credential = Credential.builder()
+                .id(1L).user(user).purpose("Gmail").username("alice")
+                .encryptedPassword(new byte[60]).dekEncrypted(crypto.encrypt(dek, oldSpec))
+                .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
+
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        // changePassword zeroes the derived key arrays, so hand it copies.
+        when(keyDerivationService.deriveKey(eq("Password1!"), any())).thenReturn(oldKey.clone());
+        when(keyDerivationService.generateSalt()).thenReturn(new byte[16]);
+        when(keyDerivationService.deriveKey(eq("NewPass1!"), any())).thenReturn(newKey.clone());
+        when(credentialRepository.findAllByUser(user)).thenReturn(List.of(credential));
+        when(passwordEncoder.encode("NewPass1!")).thenReturn("$2a$newhashed");
+
+        service.changePassword(new ChangePasswordRequest("Password1!", "NewPass1!"), "alice");
+
+        assertThat(crypto.decrypt(user.getTotpSecretEncrypted(), newSpec)).isEqualTo(totpSecret);
+        assertThat(crypto.decrypt(credential.getDekEncrypted(), newSpec)).isEqualTo(dek);
+    }
+
+    @Test
+    void changePassword_userWithoutTotp_succeeds() {
+        VaultUser user = buildUser(); // totpSecretEncrypted is null
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        when(keyDerivationService.deriveKey(eq("Password1!"), any())).thenReturn(new byte[32]);
+        when(keyDerivationService.generateSalt()).thenReturn(new byte[16]);
+        when(keyDerivationService.deriveKey(eq("NewPass1!"), any())).thenReturn(new byte[32]);
+        when(credentialRepository.findAllByUser(user)).thenReturn(List.of());
+        when(passwordEncoder.encode("NewPass1!")).thenReturn("$2a$newhashed");
+
+        authService.changePassword(new ChangePasswordRequest("Password1!", "NewPass1!"), "alice");
+
+        assertThat(user.getTotpSecretEncrypted()).isNull();
+        verify(userRepository).save(user);
+    }
+
     private VaultUser buildUser() {
         return VaultUser.builder()
                 .id(1L).username("alice")
