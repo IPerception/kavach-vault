@@ -47,7 +47,20 @@ build (see the comment in `kavach-frontend/pom.xml`).
 CI (`.github/workflows/ci.yml`) runs `mvn -B clean verify` on every PR and push to `main`.
 
 The app tries ports 8080 -> 8090 -> 8100 on conflict (`PortSelector`) and writes the chosen
-URL to a port file that the launcher scripts (`start.bat` / `start.sh`) read. The app also backs up `kavach.db` (SQLite `VACUUM INTO`, newest 5 kept) to the user-chosen destination on startup and on "Back up now"; the launchers do no backup.
+URL to `<kavach.data.dir>/kavach.port` (default `~/.kavach/kavach.port`; deleted on exit).
+`main()` also logs to `<kavach.data.dir>/logs/kavach.log` (10 MB x 7 days; `Kavach.exe` has no
+console) and appends failures that happen before Spring starts there (`StartupFailureLog`). Start-up
+experience (`com.kavach.desktop`): `main()` takes an OS file lock on `<data dir>/kavach.lock`
+(`InstanceLock`) so only one Kavach runs per data directory; a second launch reads `kavach.port`,
+opens the browser there and exits 0 without starting Spring (if the first instance is still
+starting it waits up to 30 s for the port file, then exits 1). The browser is opened at
+`https://localhost:<port>` (the cert's name); `kavach.port` keeps `127.0.0.1` for scripts. Once the server is listening, `DesktopIntegration` opens the default browser and
+adds a system tray icon (Open Kavach / Lock vault / Exit; Lock goes through `AuthService.logout`,
+Exit closes the context so `@PreDestroy` runs). `main()` turns `java.awt.headless` off only when
+`GraphicsEnvironment.isHeadless()` is false; with no desktop the browser and tray are skipped
+quietly. `kavach.open-browser=false` disables both (set in `application-test.properties` and the
+Playwright harness). The tray image is `src/main/resources/tray-icon.png`, copied from the 32 px
+favicon by `scripts/icons/generate.mjs`. `start.bat` / `start.sh` only run the jar. The app also backs up `kavach.db` (SQLite `VACUUM INTO`, newest 5 kept) to the user-chosen destination on startup and on "Back up now"; the launchers do no backup.
 
 ## Contributing Workflow
 
@@ -101,7 +114,8 @@ has a newer Temurin 25 than the latest release bundles.
 Notes:
 - Do not build or zip releases by hand any more; use the workflow.
 - Local `mvn clean install -P native-installer` still produces `dist/Kavach/` for testing;
-  `dist/` is gitignored.
+  `dist/` is gitignored. `clean` does not remove it and jpackage refuses an existing
+  `dist/Kavach`, so delete that folder first (Exit any Kavach running from it).
 - WiX 3.x is installed at C:\Program Files (x86)\WiX Toolset v3.14\bin -- add to PATH to build .exe installers
 - .exe installer format is blocked by Windows Smart App Control; use app-image (default) for distribution
 
@@ -140,7 +154,7 @@ Master Key + IV₁ → AES-256-GCM → encrypts per-credential DEK (stored in DB
 DEK + IV₂ → AES-256-GCM → encrypts actual password (stored in DB)
 ```
 
-`SessionKeyStore` holds the master key in memory as `byte[]` and zeros it on logout, lock, or JVM shutdown. **Never use `String` for secrets** — always `char[]`/`byte[]`, zeroed after use.
+`SessionKeyStore` holds the master key in memory as `byte[]` and zeros it on logout, lock, or application shutdown (`@PreDestroy` on `SessionKeyStore`, which runs on tray Exit and on a normal JVM exit; a hard kill cannot run any code). **Never use `String` for secrets** — always `char[]`/`byte[]`, zeroed after use.
 
 ### Auth & Session
 
@@ -392,10 +406,13 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Start-up experience: open the browser, tray icon -- NEXT
-Owner agreed 2026-12-04. Double-clicking `Kavach.exe` shows nothing: jpackage builds it without
-`--win-console`, nothing in the app opens a browser, and there is no tray icon, so a new user
-cannot tell it is running and can only quit it from Task Manager. The landing page and README
+### 1. Start-up experience: open the browser, tray icon -- IMPLEMENTED on branch feat/startup-experience, pending owner review
+Built as described below plus a per-data-directory single-instance lock; manual tray steps in
+docs/notes/startup-manual-test.md. `--win-console` was dropped (owner, 2026-12-04): the tray is
+the UI and the log goes to `<data dir>/logs/kavach.log`.
+Owner agreed 2026-12-04. Double-clicking `Kavach.exe` showed only a console window of log output
+(jpackage `--win-console`): nothing opened a browser and there was no tray icon, and closing
+that window killed Kavach abruptly. The landing page and README
 tell users to open `https://localhost:8080` by hand.
 - On startup, open the default browser at the URL PortSelector chose (`java.awt.Desktop.browse`).
   Running `Kavach.exe` again while it is running should just open the browser again.
@@ -410,7 +427,18 @@ tell users to open `https://localhost:8080` by hand.
   PortSelector's Javadoc mentions a system tray that does not exist yet.
 - Then update the install steps in README.md and docs/index.html.
 
-### 2. Code signing for Kavach.exe -- required before sharing the download
+### 2. Profiles: separate vaults for different people on one computer
+Owner request 2026-12-04 (option A: separate vaults per person, not sections inside one
+vault - tags already cover that, and one master password would still unlock every section).
+Shape: one data folder per profile (`~/.kavach/profiles/<name>/`), each a complete vault with
+its own master password, authenticator, keys, documents and backups; pick the profile at launch
+and from the tray menu. One process per profile, reusing the start-up item's per-data-folder
+instance lock and tray, rather than swapping databases inside one running app. Open questions:
+where the existing `~/.kavach` vault fits (the default profile, no migration), how the browser
+tells profiles apart (each on its own port; the lock screen already keys the remembered username
+by vaultId), and backup destinations per profile.
+
+### 3. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -419,18 +447,18 @@ individuals in US/Canada, publisher = own name) or SignPath Foundation (free for
 publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
 only user; owner has not yet said whether they are in the US/Canada.
 
-### 3. OWASP Dependency-Check in CI
+### 4. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 4. Possibly dead email-OTP code
+### 5. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 5. Browser Extension
+### 6. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -449,13 +477,13 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 6. macOS Build
+### 7. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 7. Linux Build
+### 8. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 

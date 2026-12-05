@@ -2,6 +2,8 @@ package com.kavach.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.server.ConfigurableWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.stereotype.Component;
@@ -16,10 +18,10 @@ import java.nio.file.StandardOpenOption;
 
 /**
  * Probes candidate ports at startup and picks the first available one.
- * Writes the chosen port to kavach.port so the system tray and launcher
- * scripts can open the browser to the correct URL without hardcoding 8080.
- * The file is deleted automatically when the JVM exits, acting as a
- * presence signal: file exists = app is running on that port.
+ * Writes the chosen URL to kavach.port in the data directory
+ * (kavach.data.dir) so the system tray, a second launch and the launcher scripts can open
+ * the browser at the right address without hardcoding 8080. The file is deleted when the
+ * JVM exits, acting as a presence signal: file exists = app is running at that URL.
  */
 @Component
 public class PortSelector implements WebServerFactoryCustomizer<ConfigurableWebServerFactory> {
@@ -31,8 +33,14 @@ public class PortSelector implements WebServerFactoryCustomizer<ConfigurableWebS
     private final int[] candidates;
     private final Path portFile;
 
-    public PortSelector() {
-        this(CANDIDATES, Path.of(PORT_FILE));
+    @Autowired
+    public PortSelector(@Value("${kavach.data.dir:${user.home}/.kavach}") String dataDir) {
+        this(CANDIDATES, portFileIn(Path.of(dataDir)));
+    }
+
+    /** Where the running instance's URL is published for the given data directory. */
+    public static Path portFileIn(Path dataDir) {
+        return dataDir.resolve(PORT_FILE);
     }
 
     /** For tests: probe these ports and write this file, so a running Kavach cannot interfere. */
@@ -73,6 +81,7 @@ public class PortSelector implements WebServerFactoryCustomizer<ConfigurableWebS
         try {
             String scheme = "true".equals(System.getProperty("server.ssl.enabled")) ? "https" : "http";
             String url = scheme + "://127.0.0.1:" + port;
+            Files.createDirectories(portFile.toAbsolutePath().getParent());
             Files.writeString(portFile, url,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             portFile.toFile().deleteOnExit();

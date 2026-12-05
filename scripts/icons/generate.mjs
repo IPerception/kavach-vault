@@ -36,6 +36,10 @@ await sharp(path.join(here, 'kavach-banner.png'))
   .webp({ quality: 80, effort: 6 })
   .toFile(path.join(publicDir, 'kavach-banner.webp'))
 
+// The system tray icon (kavach-backend/src/main/resources/tray-icon.png) is the 32 px favicon.
+fs.copyFileSync(path.join(publicDir, 'favicon-32.png'),
+  path.join(root, 'kavach-backend', 'src', 'main', 'resources', 'tray-icon.png'))
+
 // The GitHub Pages site (docs/index.html) uses the same banner and favicons.
 const siteBrand = path.join(root, 'docs', 'assets', 'brand')
 fs.mkdirSync(siteBrand, { recursive: true })

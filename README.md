@@ -39,6 +39,9 @@ mvn clean install -P native-installer
 ```
 
 Output: `dist/Kavach/Kavach.exe` (Windows). Launch it directly.
+Kavach opens your browser, adds a shield to the system tray (Open Kavach / Lock vault / Exit),
+and running `Kavach.exe` again just reopens the browser.
+It has no window of its own; its log is in `~/.kavach/logs/kavach.log`.
 
 **Option 2 — JAR**
 
@@ -50,7 +53,10 @@ mvn clean package
 java -jar kavach-backend/target/kavach.jar
 ```
 
-Then open `https://localhost:8080` in your browser.
+Kavach opens your browser at its address (`https://localhost:8080`, or 8090/8100 if 8080 is
+taken); where there is no desktop it stays quiet, so open the printed address by hand. Running
+it again for the same data folder reopens the browser instead of starting a second copy. The
+current address is in `~/.kavach/kavach.port`.
 
 > **First launch only:** the browser will show a "Your connection is not private" warning because
 > Kavach uses a self-signed certificate for localhost HTTPS. Click **Advanced** then
