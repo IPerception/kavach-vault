@@ -254,7 +254,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.5.0**.
+Current release: **v1.6.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -388,6 +388,25 @@ See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md, docs/BACKUP.md.
 - **Backup dialog** -- shows the saved folder and last backup time; "Back up now" saves a
   typed path first; "Turn off backups" (with confirmation) replaced Clear; server reasons shown.
 
+### Released in v1.6.0
+
+**Start-up experience** (#73) -- owner request 2026-12-04. See the Build & Run section above.
+
+- **`Kavach.exe` has no console window** (`--win-console` dropped). The log goes to
+  `<data dir>/logs/kavach.log` (10 MB x 7 days); failures before Spring starts are appended there
+  too (`StartupFailureLog`).
+- **Browser opens on start** at `https://localhost:<port>`; **tray icon** with Open Kavach /
+  Lock vault / Exit (Exit closes the context so `@PreDestroy` runs).
+- **One Kavach per data folder** (`InstanceLock`, `<data dir>/kavach.lock`): a second launch
+  opens the browser at the running one (waiting up to 30 s if it is still starting) and exits.
+  Before, a second launch started a second server on the same database.
+- **`kavach.port` moved into the data folder**; `start.bat` / `start.sh` just run the jar (they
+  had opened `http://127.0.0.1:https://...`).
+- **Vault key zeroed on shutdown** (`@PreDestroy` on `SessionKeyStore`); only lock and logout
+  had cleared it.
+- Also since v1.5.0: `scripts/backup-kavach.ps1` includes encrypted documents (#71); landing page
+  restyled in the app's brand with screenshots (#72); README screenshots via Playwright (#70).
+
 ## Planned Features (in priority order)
 
 ### UI conventions (from the v1.4.0 redesign)
@@ -406,28 +425,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Start-up experience: open the browser, tray icon -- IMPLEMENTED on branch feat/startup-experience, pending owner review
-Built as described below plus a per-data-directory single-instance lock; manual tray steps in
-docs/notes/startup-manual-test.md. `--win-console` was dropped (owner, 2026-12-04): the tray is
-the UI and the log goes to `<data dir>/logs/kavach.log`.
-Owner agreed 2026-12-04. Double-clicking `Kavach.exe` showed only a console window of log output
-(jpackage `--win-console`): nothing opened a browser and there was no tray icon, and closing
-that window killed Kavach abruptly. The landing page and README
-tell users to open `https://localhost:8080` by hand.
-- On startup, open the default browser at the URL PortSelector chose (`java.awt.Desktop.browse`).
-  Running `Kavach.exe` again while it is running should just open the browser again.
-- Tray icon (`java.awt.SystemTray`) with Open Kavach / Exit. Exit must run the normal shutdown
-  (SessionKeyStore cleared, as the shutdown hook does).
-- Spring Boot sets `java.awt.headless=true` by default (`SpringApplication.setHeadless`); both
-  need it false. The jlink image already has `java.desktop` (via `java.se`). Must degrade quietly
-  where there is no desktop (servers, CI, Linux without a tray).
-- Fix the launchers at the same time: `start.bat` / `start.sh` treat `kavach.port` as a port
-  number, but PortSelector writes a full URL (`https://127.0.0.1:8080`), so they open
-  `http://127.0.0.1:https://...`; their fallback URL is also `http://` although Kavach is HTTPS-only.
-  PortSelector's Javadoc mentions a system tray that does not exist yet.
-- Then update the install steps in README.md and docs/index.html.
-
-### 2. Profiles: separate vaults for different people on one computer
+### 1. Profiles: separate vaults for different people on one computer
 Owner request 2026-12-04 (option A: separate vaults per person, not sections inside one
 vault - tags already cover that, and one master password would still unlock every section).
 Shape: one data folder per profile (`~/.kavach/profiles/<name>/`), each a complete vault with
@@ -438,7 +436,7 @@ where the existing `~/.kavach` vault fits (the default profile, no migration), h
 tells profiles apart (each on its own port; the lock screen already keys the remembered username
 by vaultId), and backup destinations per profile.
 
-### 3. Code signing for Kavach.exe -- required before sharing the download
+### 2. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -447,18 +445,18 @@ individuals in US/Canada, publisher = own name) or SignPath Foundation (free for
 publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
 only user; owner has not yet said whether they are in the US/Canada.
 
-### 4. OWASP Dependency-Check in CI
+### 3. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 5. Possibly dead email-OTP code
+### 4. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 6. Browser Extension
+### 5. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -477,13 +475,13 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 7. macOS Build
+### 6. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 8. Linux Build
+### 7. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 

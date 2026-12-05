@@ -13,7 +13,7 @@
 
     <groupId>com.kavach</groupId>
     <artifactId>kavach</artifactId>
-    <version>1.5.0</version>
+    <version>1.6.0</version>
     <packaging>pom</packaging>
     <name>Kavach</name>
     <description>Local-first personal password manager</description>
