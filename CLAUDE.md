@@ -54,7 +54,9 @@ experience (`com.kavach.desktop`): `main()` takes an OS file lock on `<data dir>
 (`InstanceLock`) so only one Kavach runs per data directory; a second launch reads `kavach.port`,
 opens the browser there and exits 0 without starting Spring (if the first instance is still
 starting it waits up to 30 s for the port file, then exits 1). The browser is opened at
-`https://localhost:<port>` (the cert's name); `kavach.port` keeps `127.0.0.1` for scripts. Once the server is listening, `DesktopIntegration` opens the default browser and
+`https://localhost:<port>` (the cert's name); `kavach.port` keeps `127.0.0.1` for scripts.
+Task Manager shows two `Kavach.exe` processes per running Kavach: the jpackage launcher and
+its child JVM, which is the one listening. Once the server is listening, `DesktopIntegration` opens the default browser and
 adds a system tray icon (Open Kavach / Lock vault / Exit; Lock goes through `AuthService.logout`,
 Exit closes the context so `@PreDestroy` runs). `main()` turns `java.awt.headless` off only when
 `GraphicsEnvironment.isHeadless()` is false; with no desktop the browser and tray are skipped
@@ -105,6 +107,13 @@ Tags are the one thing pushed to `main` directly - a tag is not a change to the 
    `SHA256SUMS.txt`.
 4. Download and test the draft, then click Publish. Drafts are invisible to the in-app
    update check (it reads `releases/latest`), so users see a release only once published.
+   The workflow's notes are only the download lines and GitHub's PR list: add a user-facing
+   "What's new" section at the top first. Edit the notes in the web UI. In v1.6.0 a body-only
+   API PATCH of the draft left the published release on a placeholder `untagged-...` tag, and
+   the update check could not parse it. It was fixed with
+   `gh api -X PATCH repos/IPerception/kavach-vault/releases/<id> -f tag_name=vX.Y.Z`.
+   After publishing, check that
+   `gh api repos/IPerception/kavach-vault/releases/latest --jq .tag_name` prints `vX.Y.Z`.
 
 A Java security refresh is just a new patch tag: setup-java runs with `check-latest`, so the
 workflow always bundles the newest Temurin 25 patch and nothing needs installing locally.
@@ -425,7 +434,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Profiles: separate vaults for different people on one computer
+### 1. Profiles: separate vaults for different people on one computer -- NEXT
 Owner request 2026-12-04 (option A: separate vaults per person, not sections inside one
 vault - tags already cover that, and one master password would still unlock every section).
 Shape: one data folder per profile (`~/.kavach/profiles/<name>/`), each a complete vault with
@@ -484,6 +493,12 @@ avoid Gatekeeper blocking.
 ### 7. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
+
+### 8. Playwright UI tests
+Owner interest (2026-12-04), not yet scheduled. The README screenshot harness in
+`kavach-frontend/e2e/` already starts the jar on a throwaway vault, seeds demo data and
+produces TOTP codes (`e2e/support/`). UI tests would be a second Playwright project beside
+`screenshots`.
 
 ## Dropped
 
