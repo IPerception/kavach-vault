@@ -1,5 +1,6 @@
 package com.kavach.crypto;
 
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
@@ -90,6 +91,8 @@ public class SessionKeyStore {
         return rawKey != null;
     }
 
+    /** Also runs when the application context closes, so the key never outlives the app. */
+    @PreDestroy
     public synchronized void clear() {
         if (rawKey != null) {
             Arrays.fill(rawKey, (byte) 0);

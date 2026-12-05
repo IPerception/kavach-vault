@@ -45,13 +45,14 @@ async function waitFor<T>(what: string, timeoutMs: number, probe: () => Promise<
 /**
  * Starts the packaged jar (build it first: `mvn -B package` from the repo root) on `dataDir`.
  * PortSelector picks 8080/8090/8100 or a free port and writes the URL to kavach.port in the
- * working directory, so the process runs inside dataDir and the URL is read from there.
+ * data directory, so the URL is read from <dataDir>/kavach.port (-Dkavach.open-browser=false
+ * keeps the app from opening a browser or tray icon during tests).
  */
 export async function startKavach(dataDir: string): Promise<RunningKavach> {
   if (!existsSync(JAR)) {
     throw new Error(`${JAR} not found. Build it first: mvn -B package (from the repo root).`)
   }
-  const child: ChildProcess = spawn(javaExecutable(), [`-Dkavach.data.dir=${dataDir}`, '-jar', JAR], {
+  const child: ChildProcess = spawn(javaExecutable(), [`-Dkavach.data.dir=${dataDir}`, '-Dkavach.open-browser=false', '-jar', JAR], {
     cwd: dataDir,
     stdio: ['ignore', 'ignore', 'pipe'],
   })

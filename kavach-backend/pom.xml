@@ -368,9 +368,9 @@
                                              here: Maven resolves user.home at build time, which would hardcode the
                                              build machine username into the installer. -->
 
-                                        <!-- Remove the line below to suppress the console window in production.
-                                             Keeping it shows startup errors when launching via Kavach.exe. -->
-                                        <argument>--win-console</argument>
+                                        <!-- No win-console: Kavach.exe runs without a window; the tray icon is its
+                                             UI, and the log (startup errors included) goes to
+                                             <data dir>/logs/kavach.log. -->
                                     </arguments>
                                 </configuration>
                             </execution>

@@ -55,7 +55,7 @@ class PortSelectorTest {
 
     @Test
     void defaultsAreTheDocumentedPortsAndFile() {
-        // start.bat / start.sh read kavach.port; CLAUDE.md documents 8080 -> 8090 -> 8100.
+        // The launchers, tray and a second launch read kavach.port; CLAUDE.md documents 8080 -> 8090 -> 8100.
         assertThat(PortSelector.CANDIDATES).containsExactly(8080, 8090, 8100);
         assertThat(PortSelector.PORT_FILE).isEqualTo("kavach.port");
     }
@@ -93,6 +93,21 @@ class PortSelectorTest {
 
         verify(factory).setPort(0);
         assertThat(portFile).doesNotExist();
+    }
+
+    @Test
+    void portFileLivesInTheDataDirectory() {
+        assertThat(PortSelector.portFileIn(tmp)).isEqualTo(tmp.resolve("kavach.port"));
+    }
+
+    @Test
+    void createsMissingDataDirectoryForThePortFile() {
+        Path nested = tmp.resolve("not-yet").resolve("kavach.port");
+        PortSelector nestedSelector = new PortSelector(ports, nested);
+
+        nestedSelector.customize(mock(ConfigurableWebServerFactory.class));
+
+        assertThat(nested).hasContent("http://127.0.0.1:" + ports[0]);
     }
 
     private static ServerSocket occupyLoopback(int port) throws IOException {
