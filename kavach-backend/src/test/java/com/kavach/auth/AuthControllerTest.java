@@ -109,6 +109,24 @@ class AuthControllerTest {
     }
 
     @Test
+    void status_withoutProfiles_reportsANullProfile() throws Exception {
+        mockMvc.perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void status_withAProfile_reportsItsName() throws Exception {
+        AuthController controller = new AuthController(org.mockito.Mockito.mock(AuthService.class), jwtService,
+                null, sessionKeyStore, "Anita");
+
+        org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile").value("Anita"));
+    }
+
+    @Test
     void login_validCredentials_returns200WithJwtCookie() throws Exception {
         register("alice", VALID_PASSWORD);
 

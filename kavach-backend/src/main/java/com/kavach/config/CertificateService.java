@@ -9,10 +9,14 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -27,6 +31,7 @@ public class CertificateService {
     public static final String KEYSTORE_FILENAME = "kavach.p12";
     public static final String PASSWORD_FILENAME = "tls.key";
     public static final String KEY_ALIAS = "kavach";
+    public static final String LOCK_FILENAME = "tls.lock";
 
     private CertificateService() {}
 
@@ -48,6 +53,18 @@ public class CertificateService {
         } catch (Exception e) {
             log.warn("TLS certificate generation failed ({}). Starting on HTTP instead.", e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * ensureCertificate under an OS file lock (dir/tls.lock): the certificate is shared by every
+     * profile, so two first launches must not write a mismatched kavach.p12 and tls.key.
+     */
+    public static Path ensureCertificateLocked(Path dataDir) throws IOException {
+        try (FileChannel channel = FileChannel.open(dataDir.resolve(LOCK_FILENAME),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock ignored = channel.lock()) {
+            return ensureCertificate(dataDir);
         }
     }
 

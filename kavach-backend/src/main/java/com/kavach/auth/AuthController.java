@@ -10,6 +10,7 @@ import com.kavach.totp.TotpService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,9 +32,12 @@ public class AuthController {
     private final JwtService jwtService;
     private final TotpService totpService;
     private final SessionKeyStore sessionKeyStore;
+    private final String profile;
 
     public AuthController(AuthService authService, JwtService jwtService, TotpService totpService,
-                          SessionKeyStore sessionKeyStore) {
+                          SessionKeyStore sessionKeyStore,
+                          @Value("${kavach.profile:}") String profile) {
+        this.profile = profile;
         this.sessionKeyStore = sessionKeyStore;
         this.authService = authService;
         this.jwtService = jwtService;
@@ -71,6 +75,8 @@ public class AuthController {
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("initialized", authService.isVaultInitialized());
         authService.vaultId().ifPresent(id -> body.put("vaultId", id));
+        // The profile name (null without profiles) so the UI can show which vault this is.
+        body.put("profile", profile.isBlank() ? null : profile);
         return ResponseEntity.ok(body);
     }
 

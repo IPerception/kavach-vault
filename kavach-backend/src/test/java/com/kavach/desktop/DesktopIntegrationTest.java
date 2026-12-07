@@ -19,7 +19,7 @@ class DesktopIntegrationTest {
 
     private DesktopIntegration integration(boolean enabled) {
         return new DesktopIntegration(browser, mock(AuthService.class),
-                mock(ConfigurableApplicationContext.class), env, enabled);
+                mock(ConfigurableApplicationContext.class), env, enabled, "", "");
     }
 
     private static WebServerInitializedEvent serverStartedOn(int port) {
