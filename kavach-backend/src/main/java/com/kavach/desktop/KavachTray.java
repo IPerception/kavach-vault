@@ -21,12 +21,24 @@ public class KavachTray {
     private final Runnable open;
     private final Runnable lock;
     private final Runnable exit;
+    private final String profile;
+    private final Runnable switchProfile;
     private TrayIcon icon;
 
-    public KavachTray(Runnable open, Runnable lock, Runnable exit) {
+    /**
+     * profile is null without profiles; switchProfile is null when this process cannot start
+     * another one (the item is then left out).
+     */
+    public KavachTray(Runnable open, Runnable lock, Runnable exit, String profile, Runnable switchProfile) {
         this.open = open;
         this.lock = lock;
         this.exit = exit;
+        this.profile = profile;
+        this.switchProfile = switchProfile;
+    }
+
+    static String tooltip(String profile) {
+        return profile == null || profile.isBlank() ? "Kavach" : "Kavach - " + profile;
     }
 
     /** True when the icon was added to the tray. Never throws. */
@@ -46,10 +58,13 @@ public class KavachTray {
             PopupMenu menu = new PopupMenu();
             menu.add(item("Open Kavach", open));
             menu.add(item("Lock vault", lock));
+            if (switchProfile != null) {
+                menu.add(item("Switch profile...", switchProfile));
+            }
             menu.addSeparator();
             menu.add(item("Exit", exit));
 
-            icon = new TrayIcon(image, "Kavach", menu);
+            icon = new TrayIcon(image, tooltip(profile), menu);
             icon.setImageAutoSize(true);
             icon.addActionListener(e -> open.run());
             SystemTray.getSystemTray().add(icon);
