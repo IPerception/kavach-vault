@@ -14,6 +14,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -164,6 +165,124 @@ class BackupServiceTest {
         service.runStartupBackup();
 
         assertThat(destFiles()).hasSize(1);
+    }
+
+    // ---- per-profile subfolder and owner marker ----
+
+    private BackupService profileService(String profile, String vaultId) {
+        return new BackupService(ds, dataDir, profile, new DocumentFileStore(dataDir), new BackupDatabaseReader(),
+                documentRepository, () -> Optional.ofNullable(vaultId));
+    }
+
+    private void createTable() throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE t (v TEXT)");
+        }
+    }
+
+    @Test
+    void profileBackupsGoIntoASubfolderOfTheChosenDestination() throws Exception {
+        createTable();
+        BackupService anita = profileService("Anita", "vault-1");
+        anita.setDestination(dest.toString());
+
+        Path file = anita.runNow().file();
+
+        assertThat(file.getParent()).isEqualTo(dest.resolve("Anita"));
+        assertThat(destFiles()).containsExactly("Anita");
+        assertThat(anita.getDestination()).isEqualTo(dest.toString()); // the parent stays what the user chose
+        assertThat(anita.effectiveFolder(dest)).isEqualTo(dest.resolve("Anita"));
+        assertThat(anita.lastBackupTime()).isPresent();
+    }
+
+    @Test
+    void noProfileBacksUpStraightIntoTheChosenFolder() throws Exception {
+        createTable();
+        BackupService plain = profileService("", "vault-1");
+
+        Path file = plain.backup(dest).file();
+
+        assertThat(file.getParent()).isEqualTo(dest);
+        assertThat(plain.effectiveFolder(dest)).isEqualTo(dest);
+    }
+
+    @Test
+    void profilesSharingADestinationDoNotPruneEachOther() throws Exception {
+        createTable();
+        Files.createDirectory(dest.resolve("Bob"));
+        for (int i = 1; i <= 7; i++) {
+            Files.writeString(dest.resolve("Bob").resolve("kavach-backup-2020010" + i + "-120000.db"), "x");
+        }
+
+        profileService("Anita", "vault-1").backup(dest);
+
+        try (Stream<Path> s = Files.list(dest.resolve("Bob"))) {
+            assertThat(s.count()).isEqualTo(7);
+        }
+    }
+
+    @Test
+    void firstBackupWritesTheOwnerMarkerAndClaimsAnUnmarkedFolder() throws Exception {
+        createTable();
+        Files.writeString(dest.resolve("kavach-backup-20200101-120000.db"), "old"); // unmarked, pre-existing
+
+        profileService("", "vault-1").backup(dest);
+
+        assertThat(dest.resolve("kavach-vault-id.txt")).hasContent("vault-1");
+    }
+
+    @Test
+    void sameMarkerPasses() throws Exception {
+        createTable();
+        Files.writeString(dest.resolve("kavach-vault-id.txt"), "vault-1\n");
+        BackupService same = profileService("", "vault-1");
+
+        same.setDestination(dest.toString());
+        same.backup(dest);
+
+        assertThat(destFiles()).hasSize(2);
+    }
+
+    @Test
+    void foreignMarkerRejectsBackupAndDestinationAndDeletesNothing() throws Exception {
+        createTable();
+        Files.writeString(dest.resolve("kavach-vault-id.txt"), "another-vault");
+        for (int i = 1; i <= 7; i++) {
+            Files.writeString(dest.resolve("kavach-backup-2020010" + i + "-120000.db"), "x");
+        }
+        BackupService mine = profileService("", "vault-1");
+
+        assertThatThrownBy(() -> mine.backup(dest))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(BackupService.FOREIGN_FOLDER_MESSAGE);
+        assertThatThrownBy(() -> mine.setDestination(dest.toString()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(BackupService.FOREIGN_FOLDER_MESSAGE);
+
+        assertThat(destFiles()).hasSize(8); // seven backups + marker, none pruned, none added
+        assertThat(dest.resolve("kavach-vault-id.txt")).hasContent("another-vault");
+        assertThat(mine.getDestination()).isNull();
+    }
+
+    @Test
+    void foreignMarkerInTheProfileSubfolderIsRejected() throws Exception {
+        Files.createDirectory(dest.resolve("Anita"));
+        Files.writeString(dest.resolve("Anita").resolve("kavach-vault-id.txt"), "old-vault");
+
+        assertThatThrownBy(() -> profileService("Anita", "vault-2").backup(dest))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("another Kavach vault");
+    }
+
+    @Test
+    void markerCheckIsSkippedWhileTheVaultHasNoIdYet() throws Exception {
+        createTable();
+        Files.writeString(dest.resolve("kavach-vault-id.txt"), "another-vault");
+        BackupService noId = profileService("", null);
+
+        noId.backup(dest);
+
+        assertThat(dest.resolve("kavach-vault-id.txt")).hasContent("another-vault");
     }
 
     // ---- document mirror ----

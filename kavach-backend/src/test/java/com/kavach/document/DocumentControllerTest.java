@@ -333,6 +333,7 @@ class DocumentControllerTest {
         Files.copy(fileStore.path(fileId), mirror.resolve(fileId + ".kvdoc"));
         Files.delete(fileStore.path(fileId));
         when(backupService.getDestination()).thenReturn(backupDest.toString());
+        when(backupService.effectiveFolder(any())).thenAnswer(inv -> inv.getArgument(0));
 
         mockMvc.perform(post("/api/documents/{id}/restore", id).cookie(jwtCookie))
                 .andExpect(status().isNoContent());
@@ -359,6 +360,7 @@ class DocumentControllerTest {
                 .andExpect(jsonPath("$.code").value("NO_BACKUP_DESTINATION"));
 
         when(backupService.getDestination()).thenReturn(backupDest.toString());
+        when(backupService.effectiveFolder(any())).thenAnswer(inv -> inv.getArgument(0));
         mockMvc.perform(post("/api/documents/{id}/restore", id).cookie(jwtCookie))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NOT_IN_BACKUP"));
