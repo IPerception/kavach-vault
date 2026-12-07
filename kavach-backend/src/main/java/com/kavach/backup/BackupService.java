@@ -1,5 +1,6 @@
 package com.kavach.backup;
 
+import com.kavach.auth.AuthService;
 import com.kavach.document.DocumentFileStore;
 import com.kavach.repository.DocumentRepository;
 import org.slf4j.Logger;
@@ -28,7 +29,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,6 +51,12 @@ public class BackupService {
     /** Folder inside the backup destination holding the additive copy of the .kvdoc files. */
     public static final String MIRROR_DIR = "kavach-documents";
 
+    /** Names the vault a backup folder belongs to; guards against mixing two vaults' backups. */
+    public static final String OWNER_MARKER = "kavach-vault-id.txt";
+
+    static final String FOREIGN_FOLDER_MESSAGE = "This folder holds another Kavach vault's backups "
+            + "(for example from a vault that was reset). Choose a different folder.";
+
     /** The outcome of one backup: the finished snapshot and how many document files were copied / missing live. */
     public record BackupResult(Path file, int documentsCopied, int documentsMissing) {}
 
@@ -57,6 +66,8 @@ public class BackupService {
     private final DocumentRepository documentRepository;
     private final Path dataDir;
     private final Path destFile;
+    private final String profile;
+    private final Supplier<Optional<String>> vaultId;
 
     /**
      * The data dir comes from the Spring property (main() sets it as a system property in the
@@ -67,23 +78,65 @@ public class BackupService {
     @Autowired
     public BackupService(DataSource dataSource,
                          @Value("${kavach.data.dir:${user.home}/.kavach}") String dataDir,
+                         @Value("${kavach.profile:}") String profile,
                          DocumentFileStore documentFileStore,
-                         BackupDatabaseReader databaseReader, DocumentRepository documentRepository) {
-        this(dataSource, Path.of(dataDir), documentFileStore, databaseReader, documentRepository);
+                         BackupDatabaseReader databaseReader, DocumentRepository documentRepository,
+                         AuthService authService) {
+        this(dataSource, Path.of(dataDir), profile, documentFileStore, databaseReader, documentRepository,
+                authService::vaultId);
     }
 
     BackupService(DataSource dataSource, Path dataDir, DocumentFileStore documentFileStore,
                   BackupDatabaseReader databaseReader, DocumentRepository documentRepository) {
+        this(dataSource, dataDir, "", documentFileStore, databaseReader, documentRepository, Optional::empty);
+    }
+
+    BackupService(DataSource dataSource, Path dataDir, String profile, DocumentFileStore documentFileStore,
+                  BackupDatabaseReader databaseReader, DocumentRepository documentRepository,
+                  Supplier<Optional<String>> vaultId) {
         this.dataSource = dataSource;
         this.documentFileStore = documentFileStore;
         this.databaseReader = databaseReader;
         this.documentRepository = documentRepository;
         this.dataDir = dataDir;
         this.destFile = dataDir.resolve("backup-destination.txt");
+        this.profile = profile == null ? "" : profile.strip();
+        this.vaultId = vaultId;
     }
 
     public static Path mirrorDir(Path destDir) {
         return destDir.resolve(MIRROR_DIR);
+    }
+
+    /**
+     * The folder backups really go into: the chosen destination, plus a subfolder named after the
+     * profile when one is set (so profiles sharing a destination never prune each other's backups).
+     */
+    public Path effectiveFolder(Path chosenDestination) {
+        return profile.isEmpty() ? chosenDestination : chosenDestination.resolve(profile);
+    }
+
+    /**
+     * Refuses a folder whose owner marker names another vault. An absent marker, a missing
+     * folder, or a vault that has no id yet passes. Never deletes or writes anything.
+     */
+    private void checkOwner(Path folder) throws IOException {
+        Optional<String> id = vaultId.get();
+        Path marker = folder.resolve(OWNER_MARKER);
+        if (id.isEmpty() || !Files.isRegularFile(marker)) {
+            return;
+        }
+        if (!Files.readString(marker).strip().equals(id.get())) {
+            throw new IllegalArgumentException(FOREIGN_FOLDER_MESSAGE);
+        }
+    }
+
+    private void claimFolder(Path folder) throws IOException {
+        Optional<String> id = vaultId.get();
+        Path marker = folder.resolve(OWNER_MARKER);
+        if (id.isPresent() && !Files.exists(marker)) {
+            Files.writeString(marker, id.get());
+        }
     }
 
     @Async
@@ -119,10 +172,11 @@ public class BackupService {
     public java.util.Optional<LocalDateTime> lastBackupTime() {
         try {
             String dest = getDestination();
-            if (dest == null || !Files.isDirectory(Path.of(dest))) {
+            Path folder = dest == null ? null : effectiveFolder(Path.of(dest));
+            if (folder == null || !Files.isDirectory(folder)) {
                 return java.util.Optional.empty();
             }
-            try (Stream<Path> files = Files.list(Path.of(dest))) {
+            try (Stream<Path> files = Files.list(folder)) {
                 return files.map(f -> BACKUP_NAME.matcher(f.getFileName().toString()))
                         .filter(Matcher::matches)
                         .map(m -> m.group(1))
@@ -144,6 +198,7 @@ public class BackupService {
         if (!Files.isDirectory(dest)) {
             throw new IllegalArgumentException("Destination must be an existing directory: " + destination);
         }
+        checkOwner(effectiveFolder(dest));
         Files.writeString(destFile, destination);
     }
 
@@ -160,7 +215,8 @@ public class BackupService {
     }
 
     /**
-     * Writes a consistent snapshot of the live database into destDir, mirrors the document
+     * Writes a consistent snapshot of the live database into the effective folder under
+     * chosenDir (chosenDir itself, or its profile subfolder), mirrors the document
      * files it references into destDir/kavach-documents, and keeps the newest {@value #KEEP}
      * backups there. VACUUM INTO reads through WAL, so un-checkpointed rows are included. The
      * snapshot is written to a .part file and renamed only when complete - and only after its
@@ -168,10 +224,13 @@ public class BackupService {
      * never leaves a truncated file that looks like a backup. Synchronized so the startup
      * run and "Back up now" cannot interleave.
      */
-    synchronized BackupResult backup(Path destDir) throws IOException {
-        if (!Files.isDirectory(destDir)) {
-            throw new IllegalArgumentException("Backup destination is not a directory: " + destDir);
+    synchronized BackupResult backup(Path chosenDir) throws IOException {
+        if (!Files.isDirectory(chosenDir)) {
+            throw new IllegalArgumentException("Backup destination is not a directory: " + chosenDir);
         }
+        Path destDir = effectiveFolder(chosenDir);
+        checkOwner(destDir);
+        Files.createDirectories(destDir);
         Path mirror = mirrorDir(destDir);
         deleteStaleParts(destDir, STALE_PART);
         if (Files.isDirectory(mirror)) {
@@ -202,6 +261,7 @@ public class BackupService {
             Files.deleteIfExists(part);
             throw e;
         }
+        claimFolder(destDir);
         List<Path> kept = prune(destDir);
         pruneMirror(mirror, kept);
         log.info("Backup written to {}/{} ({} document file(s) copied, {} missing)", destDir, filename, copied, missing);

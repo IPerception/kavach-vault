@@ -21,6 +21,10 @@ public class BackupController {
         String dest = backupService.getDestination();
         Map<String, String> body = new java.util.LinkedHashMap<>();
         body.put("destination", dest != null ? dest : "");
+        // Where backups really go: the destination plus the profile subfolder, if any.
+        if (dest != null) {
+            body.put("folder", backupService.effectiveFolder(java.nio.file.Path.of(dest)).toString());
+        }
         // Local time of the newest kavach-backup-*.db there, for the Settings status line.
         backupService.lastBackupTime().ifPresent(t -> body.put("lastBackupAt", t.toString()));
         return ResponseEntity.ok(body);

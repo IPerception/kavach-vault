@@ -57,8 +57,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private String extractTokenFromCookies(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) return null;
+        // Only this profile's own cookie is read, and only it is ever cleared above.
         return Arrays.stream(cookies)
-                .filter(c -> JwtService.COOKIE_NAME.equals(c.getName()))
+                .filter(c -> jwtService.cookieName().equals(c.getName()))
                 .map(Cookie::getValue)
                 .findFirst()
                 .orElse(null);

@@ -12,10 +12,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JwtServiceTest {
 
     private JwtService jwtService;
+    private SecretKey testKey;
 
     @BeforeEach
     void setUp() {
-        SecretKey testKey = Jwts.SIG.HS256.key().build();
+        testKey = Jwts.SIG.HS256.key().build();
         jwtService = new JwtService(testKey);
     }
 
@@ -81,5 +82,23 @@ class JwtServiceTest {
         assertThat(cookie.getMaxAge().isZero()).isTrue();
         assertThat(cookie.getValue()).isEmpty();
         assertThat(cookie.getName()).isEqualTo(JwtService.COOKIE_NAME);
+    }
+
+    @Test
+    void cookieName_blankProfileKeepsTheDefault() {
+        assertThat(jwtService.cookieName()).isEqualTo("kavach-token");
+        assertThat(new JwtService(testKey, "").cookieName()).isEqualTo("kavach-token");
+        assertThat(new JwtService(testKey, "  ").cookieName()).isEqualTo("kavach-token");
+        assertThat(new JwtService(testKey, null).cookieName()).isEqualTo("kavach-token");
+    }
+
+    @Test
+    void cookieName_profileIsLowerCasedAndAppended() {
+        JwtService anita = new JwtService(testKey, "Anita");
+
+        assertThat(anita.cookieName()).isEqualTo("kavach-token-anita");
+        assertThat(anita.createJwtCookie(anita.generateToken("alice", "sid-1")).getName())
+                .isEqualTo("kavach-token-anita");
+        assertThat(anita.createClearCookie().getName()).isEqualTo("kavach-token-anita");
     }
 }

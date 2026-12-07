@@ -301,7 +301,7 @@ public class DocumentService {
             throw new DocumentFileException(DocumentFileException.NO_BACKUP_DESTINATION,
                     "No backup destination is available.");
         }
-        Path mirrorFile = BackupService.mirrorDir(Path.of(destination)).resolve(document.getFileId() + DocumentFileStore.EXTENSION);
+        Path mirrorFile = BackupService.mirrorDir(backupService.effectiveFolder(Path.of(destination))).resolve(document.getFileId() + DocumentFileStore.EXTENSION);
         if (!Files.isRegularFile(mirrorFile)) {
             throw new DocumentFileException(DocumentFileException.NOT_IN_BACKUP,
                     "This document is not in the backup destination.");

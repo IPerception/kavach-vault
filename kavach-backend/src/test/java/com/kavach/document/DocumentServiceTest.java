@@ -102,6 +102,7 @@ class DocumentServiceTest {
         userRepository = mock(VaultUserRepository.class);
         totpService = mock(TotpService.class);
         backupService = mock(BackupService.class);
+        when(backupService.effectiveFolder(any())).thenAnswer(inv -> inv.getArgument(0));
         publisher = mock(ApplicationEventPublisher.class);
 
         alice = VaultUser.builder().id(1L).username("alice").build();
