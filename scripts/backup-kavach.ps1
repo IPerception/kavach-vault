@@ -3,11 +3,14 @@
     Backs up the Kavach data directory to a timestamped, verified zip.
 
 .DESCRIPTION
-    Copies everything in the Kavach data directory (default: ~/.kavach),
+    Copies everything in one profile's data directory (~/.kavach/profiles/<name>),
     subfolders included - kavach.db plus any -wal/-shm files, the encrypted
-    documents (documents\*.kvdoc, and documents\orphaned\ if present), the
-    localhost TLS keystore (kavach.p12, tls.key) and backup-destination.txt -
-    into kavach-backup-<yyyyMMdd-HHmmss>.zip in the destination folder.
+    documents (documents\*.kvdoc, and documents\orphaned\ if present),
+    profile.properties and backup-destination.txt - into
+    kavach-backup-<yyyyMMdd-HHmmss>.zip in the destination folder.
+    Other profiles are never copied, and neither is the shared localhost TLS
+    certificate in ~/.kavach (kavach.p12, tls.key): Kavach makes a new one if
+    it is missing.
 
     Safety rules:
       * Refuses to run while Kavach is running. The database uses SQLite WAL
@@ -19,12 +22,16 @@
       * Keeps the newest -Keep backups and deletes older ones made by
         this script. Nothing else in the destination is touched.
 
-    The vault contents are encrypted with the master password, but the zip
-    also holds the TLS key material. Keep the destination private.
+    The vault contents are encrypted with the master password. Keep the
+    destination private anyway.
+
+.PARAMETER Profile
+    Name of the profile to back up (the folder under ~/.kavach/profiles).
+    Required unless -DataDir is given.
 
 .PARAMETER DataDir
-    Kavach data directory. Default: $HOME\.kavach (same default as the app;
-    pass the value of -Dkavach.data.dir if you override it).
+    Back up this data directory instead of a profile (for a Kavach started
+    with -Dkavach.data.dir). Takes precedence over -Profile.
 
 .PARAMETER Destination
     Folder that receives the zips. Created if missing.
@@ -34,14 +41,14 @@
     How many backups to retain. 0 disables pruning. Default: 10.
 
 .EXAMPLE
-    .\scripts\backup-kavach.ps1
+    .\scripts\backup-kavach.ps1 -Profile Anita
 
 .EXAMPLE
-    .\scripts\backup-kavach.ps1 -Destination D:\Backups\Kavach -Keep 20
+    .\scripts\backup-kavach.ps1 -Profile Anita -Destination D:\Backups\Kavach -Keep 20
 
 .NOTES
-    Restore: close Kavach, rename the current data dir (e.g. .kavach.old),
-    extract the zip into a new $HOME\.kavach, delete MANIFEST.sha256 from it,
+    Restore: close that profile, rename its folder (e.g. Anita.old), extract the
+    zip into a new ~/.kavach/profiles/<name>, delete MANIFEST.sha256 from it,
     then start Kavach.
 
     If script execution is blocked, run it with:
@@ -49,7 +56,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$DataDir = (Join-Path $HOME '.kavach'),
+    [string]$Profile,
+    [string]$DataDir,
     [string]$Destination = (Join-Path $HOME 'KavachBackups'),
     [ValidateRange(0, 1000)]
     [int]$Keep = 10
@@ -71,6 +79,16 @@ function Test-FileLocked {
 }
 
 # ---- preconditions -------------------------------------------------------
+if (-not $DataDir) {
+    if (-not $Profile) {
+        throw "Give -Profile <name> (a folder under ~/.kavach/profiles) or -DataDir <path>."
+    }
+    # The same name rule as the app: no path separators, so nothing outside profiles\ is reachable.
+    if ($Profile -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$') {
+        throw "Invalid profile name: $Profile"
+    }
+    $DataDir = Join-Path (Join-Path (Join-Path $HOME '.kavach') 'profiles') $Profile
+}
 if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
     throw "Data directory not found: $DataDir"
 }
