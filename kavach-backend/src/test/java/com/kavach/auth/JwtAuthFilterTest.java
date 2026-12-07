@@ -85,6 +85,54 @@ class JwtAuthFilterTest {
         assertThat(response.getHeader("Set-Cookie")).contains("Max-Age=0");
     }
 
+    @Test
+    void profileFilter_judgesOnlyItsOwnCookieAndNeverClearsAForeignOne() throws Exception {
+        JwtService serviceA = new JwtService(signingKey, "a");
+        JwtService serviceB = new JwtService(Jwts.SIG.HS256.key().build(), "b");
+        JwtAuthFilter filterA = new JwtAuthFilter(serviceA, sessionKeyStore);
+        sessionKeyStore.startSession(new SecretKeySpec(new byte[32], "AES"));
+        String sid = sessionKeyStore.getSessionId();
+
+        // Profile A's own cookie is valid; profile B's cookie (stale, foreign key) rides along.
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(
+                new Cookie("kavach-token-b", serviceB.generateToken("bob", "other-sid")),
+                new Cookie("kavach-token-a", serviceA.generateToken("alice", sid)));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filterA.doFilter(request, response, mock(FilterChain.class));
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication().getName()).isEqualTo("alice");
+        assertThat(response.getHeaders("Set-Cookie")).hasSize(1);
+        assertThat(response.getHeader("Set-Cookie")).startsWith("kavach-token-a=").doesNotContain("Max-Age=0");
+    }
+
+    @Test
+    void profileFilter_ignoresAForeignCookieAloneAndLeavesItUntouched() throws Exception {
+        JwtService serviceA = new JwtService(signingKey, "a");
+        JwtService serviceB = new JwtService(signingKey, "b"); // even the same key: the name decides
+        JwtAuthFilter filterA = new JwtAuthFilter(serviceA, sessionKeyStore);
+        sessionKeyStore.startSession(new SecretKeySpec(new byte[32], "AES"));
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("kavach-token-b", serviceB.generateToken("bob", sessionKeyStore.getSessionId())));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filterA.doFilter(request, response, mock(FilterChain.class));
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void tokenSignedByAnotherServicesKey_isRejected() throws Exception {
+        JwtService other = new JwtService(Jwts.SIG.HS256.key().build());
+        sessionKeyStore.startSession(new SecretKeySpec(new byte[32], "AES"));
+
+        MockHttpServletResponse response = run(other.generateToken("alice", sessionKeyStore.getSessionId()));
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty(); // invalid signature: nothing to clear
+    }
+
     private MockHttpServletResponse run(String token) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setCookies(new Cookie(JwtService.COOKIE_NAME, token));
