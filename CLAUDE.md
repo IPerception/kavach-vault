@@ -274,7 +274,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.6.0**.
+Current release: **v1.7.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -427,10 +427,10 @@ See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md, docs/BACKUP.md.
 - Also since v1.5.0: `scripts/backup-kavach.ps1` includes encrypted documents (#71); landing page
   restyled in the app's brand with screenshots (#72); README screenshots via Playwright (#70).
 
-### Unreleased (next release)
+### Released in v1.7.0
 
 **Profiles** -- separate vaults per person on one computer (owner request 2026-12-04). Backend
-#76, desktop #77, frontend and docs in a third PR. Design: `docs/notes/profiles-plan.md`;
+#76, desktop #77, frontend and docs #78. Design: `docs/notes/profiles-plan.md`;
 docs/ARCHITECTURE.md s11, docs/BACKUP.md.
 
 - **Layout** -- one data folder per profile, `~/.kavach/profiles/<name>/`, each a complete
@@ -439,7 +439,7 @@ docs/ARCHITECTURE.md s11, docs/BACKUP.md.
   (`Profiles`).
 - **No default profile, no migration** (owner decision): old vault files directly in
   `~/.kavach` are ignored and left untouched; upgrading users start with no profiles and
-  create one in the picker / setup wizard. Release notes must say so. Rename and delete are
+  create one in the picker / setup wizard. Rename and delete are
   deferred: delete = remove the profile folder by hand while that profile is closed.
 - **Launch** -- picker on every launch without `--profile`; `--profile=<name>`,
   `--new-profile=<name>`; tray "Switch profile..." (`ProfileSelection`, `ProfilePicker`,
@@ -452,9 +452,11 @@ docs/ARCHITECTURE.md s11, docs/BACKUP.md.
 - **Backups** -- `<destination>/<profile>/` with owner marker `kavach-vault-id.txt`; a folder
   owned by another vault (for example after a vault reset) is refused. `GET /api/backup`
   returns `folder`. `scripts/backup-kavach.ps1 -Profile <name>`.
-- **Frontend (PR 3)** -- `/api/auth/status` returns `profile`; profile chip on the lock
+- **Frontend (#78)** -- `/api/auth/status` returns `profile`; profile chip on the lock
   screen, profile in the status bar, `document.title` "Kavach - <name>"; expiry-reminder
-  localStorage settings keyed by vaultId; Settings shows the effective backup folder.
+  localStorage settings keyed by vaultId; Settings shows the effective backup
+  folder; lock-screen hint for a second person. README "What profiles protect" lists what is
+  not encrypted (Planned item 8).
 
 ## Planned Features (in priority order)
 
