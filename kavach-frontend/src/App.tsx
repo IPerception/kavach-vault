@@ -21,6 +21,7 @@ import { AuditLog } from './screens/AuditLog'
 import { Settings } from './screens/Settings'
 import { HealthReport } from './screens/HealthReport'
 import { backgroundOf, isItemPath } from './lib/itemRoutes'
+import { useProfileTitle } from './lib/rememberedUser'
 
 function BackendUnreachable({ retrying, onRetry }: { retrying: boolean; onRetry: () => void }) {
   return (
@@ -84,6 +85,8 @@ export function App() {
     queryFn: getVaultStatus,
     retry: false,
   })
+
+  useProfileTitle(data?.profile)
 
   useEffect(() => {
     if (data === undefined) return

@@ -141,7 +141,7 @@
           <div class="card">
             <div class="icon"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" /></svg></div>
             <h3>Automatic backups</h3>
-            <p>Pick a folder, such as a USB drive, and Kavach backs up on every start or when you ask: the newest 5 copies of the vault plus your documents, all still encrypted.</p>
+            <p>Pick a folder, such as a USB drive, and Kavach backs up on every start or when you ask: the newest 5 copies of the vault plus your documents. Passwords, notes and documents stay encrypted in the backup.</p>
           </div>
 
           <div class="card">
@@ -200,13 +200,13 @@
           <div class="step">
             <div>
               <h3>Run Kavach.exe</h3>
-              <p>Kavach opens your browser and puts a shield in the system tray (menu: Open Kavach, Lock vault, Exit). Run <code>Kavach.exe</code> again any time to reopen the browser. It listens only on your own machine (127.0.0.1).</p>
+              <p>Kavach asks which profile to open (the first time, choose <b>New profile...</b> and give it a name; each person on the computer gets their own vault). It then opens your browser and puts a shield in the system tray (menu: Open Kavach, Lock vault, Switch profile..., Exit). Run <code>Kavach.exe</code> again any time to reopen the browser. It listens only on your own machine (127.0.0.1).</p>
             </div>
           </div>
           <div class="step">
             <div>
               <h3>Accept the certificate</h3>
-              <p>The first time, your browser warns about the certificate, because Kavach makes its own for localhost: choose <b>Advanced</b>, then <b>Proceed</b>. Kavach lives at <code>https://localhost:8080</code>; if that port is taken it uses 8090 or 8100, and the browser opens at the right one.</p>
+              <p>The first time, your browser warns about the certificate, because Kavach makes its own for localhost: choose <b>Advanced</b>, then <b>Proceed</b>. Kavach lives at <code>https://localhost:8080</code>; each profile keeps its own port (8090, 8100 and so on, up to 8190), and the browser opens at the right one.</p>
             </div>
           </div>
           <div class="step">

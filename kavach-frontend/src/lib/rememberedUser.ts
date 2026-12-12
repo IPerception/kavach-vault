@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getVaultStatus } from '../api/auth'
 
@@ -19,6 +20,16 @@ export function rememberUsername(vaultId: string | undefined, username: string):
   localStorage.removeItem(LEGACY_KEY)
   if (!vaultId || !username) return
   localStorage.setItem(PREFIX + vaultId, username)
+}
+
+// The page title is "Kavach - <profile>" when Kavach runs with profiles, so browser tabs of
+// different profiles are told apart; otherwise the title index.html ships with stays.
+const BASE_TITLE = document.title
+
+export function useProfileTitle(profile: string | null | undefined): void {
+  useEffect(() => {
+    document.title = profile ? `Kavach - ${profile}` : BASE_TITLE
+  }, [profile])
 }
 
 /** The vault status App already loads (same query key, so this reads the cache). */

@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { listCredentials } from '../api/credentials'
 import { summarize } from '../lib/attention'
+import { useVaultStatus } from '../lib/rememberedUser'
 import { getExpiryDays } from './useExpiryCheck'
 import { useVaultHealth } from './useVaultHealth'
 
@@ -21,7 +22,8 @@ export function useVaultAttention() {
     () => (health ? new Map(health.map((h) => [h.id, h])) : undefined),
     [health],
   )
-  const expiryDays = getExpiryDays()
+  const { data: vaultStatus } = useVaultStatus()
+  const expiryDays = getExpiryDays(vaultStatus?.vaultId)
   const summary = summarize(credentials, healthById, expiryDays)
 
   return { credentials, isLoading, healthById, summary, expiryDays }

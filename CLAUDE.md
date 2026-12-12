@@ -46,18 +46,27 @@ build (see the comment in `kavach-frontend/pom.xml`).
 
 CI (`.github/workflows/ci.yml`) runs `mvn -B clean verify` on every PR and push to `main`.
 
-The app tries ports 8080 -> 8090 -> 8100 on conflict (`PortSelector`) and writes the chosen
-URL to `<kavach.data.dir>/kavach.port` (default `~/.kavach/kavach.port`; deleted on exit).
+Each profile is a separate vault in `~/.kavach/profiles/<name>/` (the data dir; `~/.kavach`
+itself holds only the shared TLS cert `kavach.p12` + `tls.key`, and `tls.lock`). `main()` runs
+`ProfileSelection`: an explicit `-Dkavach.data.dir` (tests, e2e, dev) is used as-is with no
+profile; else `--profile=<name>` (must exist), `--new-profile=<name>` (creates), or the Swing
+picker (`ProfilePicker`) when interactive; non-interactive with neither flag exits 1. No
+"default" profile, no migration: old vault files directly in `~/.kavach` are ignored, never
+deleted. See docs/ARCHITECTURE.md s11.
+`PortSelector` tries `kavach.preferred-port` (the profile's `port` in `profile.properties`),
+then 8080, 8090 ... 8190 (12 ports), then an OS-assigned port, and writes the bound URL to
+`<kavach.data.dir>/kavach.port` (deleted on exit).
 `main()` also logs to `<kavach.data.dir>/logs/kavach.log` (10 MB x 7 days; `Kavach.exe` has no
 console) and appends failures that happen before Spring starts there (`StartupFailureLog`). Start-up
 experience (`com.kavach.desktop`): `main()` takes an OS file lock on `<data dir>/kavach.lock`
-(`InstanceLock`) so only one Kavach runs per data directory; a second launch reads `kavach.port`,
+(`InstanceLock`) so only one Kavach runs per data directory (one process per profile); a second launch reads `kavach.port`,
 opens the browser there and exits 0 without starting Spring (if the first instance is still
 starting it waits up to 30 s for the port file, then exits 1). The browser is opened at
 `https://localhost:<port>` (the cert's name); `kavach.port` keeps `127.0.0.1` for scripts.
 Task Manager shows two `Kavach.exe` processes per running Kavach: the jpackage launcher and
 its child JVM, which is the one listening. Once the server is listening, `DesktopIntegration` opens the default browser and
-adds a system tray icon (Open Kavach / Lock vault / Exit; Lock goes through `AuthService.logout`,
+adds a system tray icon (Open Kavach / Lock vault / Switch profile... / Exit, tooltip
+"Kavach - <profile>"; Switch profile starts another process via `ProfileLauncher`; Lock goes through `AuthService.logout`,
 Exit closes the context so `@PreDestroy` runs). `main()` turns `java.awt.headless` off only when
 `GraphicsEnvironment.isHeadless()` is false; with no desktop the browser and tray are skipped
 quietly. `kavach.open-browser=false` disables both (set in `application-test.properties` and the
@@ -227,9 +236,11 @@ SQLite (`kavach.db`) with WAL mode (`PRAGMA journal_mode=WAL`) enabled at init t
 
 Tables: `vault_user`, `credential`, `document`, `audit_log`, `app_config`.
 
-Encrypted document files live beside the database in `~/.kavach/documents/<fileId>.kvdoc`
-(orphans quarantined in `documents/orphaned/`); backups mirror them to
-`<destination>/kavach-documents/`. See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md and
+Encrypted document files live beside the database in
+`~/.kavach/profiles/<name>/documents/<fileId>.kvdoc` (orphans quarantined in
+`documents/orphaned/`); backups go to `<destination>/<profile>/` (owner marker
+`kavach-vault-id.txt`, refuses a folder owned by another vault) and mirror documents to
+`<destination>/<profile>/kavach-documents/`. See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md and
 docs/BACKUP.md (full-restore procedure).
 
 SMTP credentials and port config live in `app_config` (encrypted with master key), **not** in `application.properties`.
@@ -416,6 +427,35 @@ See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md, docs/BACKUP.md.
 - Also since v1.5.0: `scripts/backup-kavach.ps1` includes encrypted documents (#71); landing page
   restyled in the app's brand with screenshots (#72); README screenshots via Playwright (#70).
 
+### Unreleased (next release)
+
+**Profiles** -- separate vaults per person on one computer (owner request 2026-12-04). Backend
+#76, desktop #77, frontend and docs in a third PR. Design: `docs/notes/profiles-plan.md`;
+docs/ARCHITECTURE.md s11, docs/BACKUP.md.
+
+- **Layout** -- one data folder per profile, `~/.kavach/profiles/<name>/`, each a complete
+  vault (own master password, authenticator, keys, documents, backups, port, log). Name rule
+  `^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`, unique ignoring case, Windows reserved names refused
+  (`Profiles`).
+- **No default profile, no migration** (owner decision): old vault files directly in
+  `~/.kavach` are ignored and left untouched; upgrading users start with no profiles and
+  create one in the picker / setup wizard. Release notes must say so. Rename and delete are
+  deferred: delete = remove the profile folder by hand while that profile is closed.
+- **Launch** -- picker on every launch without `--profile`; `--profile=<name>`,
+  `--new-profile=<name>`; tray "Switch profile..." (`ProfileSelection`, `ProfilePicker`,
+  `ProfileLauncher`). One process per profile; shared TLS cert in `~/.kavach` created under
+  `tls.lock`.
+- **Ports** -- `kavach.preferred-port`, then 8080..8190 step 10, then OS-assigned; `kavach.port`
+  written from the bound port (#76).
+- **Cookie** -- `kavach-token-<lower-cased profile>`; the filter reads and clears only its own.
+  Not the security boundary: per-process signing key and `sid` are (#76).
+- **Backups** -- `<destination>/<profile>/` with owner marker `kavach-vault-id.txt`; a folder
+  owned by another vault (for example after a vault reset) is refused. `GET /api/backup`
+  returns `folder`. `scripts/backup-kavach.ps1 -Profile <name>`.
+- **Frontend (PR 3)** -- `/api/auth/status` returns `profile`; profile chip on the lock
+  screen, profile in the status bar, `document.title` "Kavach - <name>"; expiry-reminder
+  localStorage settings keyed by vaultId; Settings shows the effective backup folder.
+
 ## Planned Features (in priority order)
 
 ### UI conventions (from the v1.4.0 redesign)
@@ -434,18 +474,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Profiles: separate vaults for different people on one computer -- NEXT
-Owner request 2026-12-04 (option A: separate vaults per person, not sections inside one
-vault - tags already cover that, and one master password would still unlock every section).
-Shape: one data folder per profile (`~/.kavach/profiles/<name>/`), each a complete vault with
-its own master password, authenticator, keys, documents and backups; pick the profile at launch
-and from the tray menu. One process per profile, reusing the start-up item's per-data-folder
-instance lock and tray, rather than swapping databases inside one running app. Open questions:
-where the existing `~/.kavach` vault fits (the default profile, no migration), how the browser
-tells profiles apart (each on its own port; the lock screen already keys the remembered username
-by vaultId), and backup destinations per profile.
-
-### 2. Code signing for Kavach.exe -- required before sharing the download
+### 1. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -454,18 +483,18 @@ individuals in US/Canada, publisher = own name) or SignPath Foundation (free for
 publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
 only user; owner has not yet said whether they are in the US/Canada.
 
-### 3. OWASP Dependency-Check in CI
+### 2. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 4. Possibly dead email-OTP code
+### 3. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 5. Browser Extension
+### 4. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -484,21 +513,30 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 6. macOS Build
+### 5. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 7. Linux Build
+### 6. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 
-### 8. Playwright UI tests
+### 7. Playwright UI tests
 Owner interest (2026-12-04), not yet scheduled. The README screenshot harness in
 `kavach-frontend/e2e/` already starts the jar on a throwaway vault, seeds demo data and
 produces TOTP codes (`e2e/support/`). UI tests would be a second Playwright project beside
 `screenshots`.
+
+### 8. Encrypt item titles, usernames, URLs and notes
+`credential.purpose`, `username`, `url`, `notes` and `tags` are plain columns in `kavach.db`
+(passwords and secure-note bodies are encrypted), so anyone who can copy the file can see which
+accounts exist. Found 2026-12-07 while discussing profiles on a shared Windows login; README
+"What profiles protect" documents it. Needs a design first: search, sorting and the unique
+purpose constraint (409) rely on plain text; existing rows can only be migrated after unlock,
+when the key is available; new values under the master key must be re-wrapped in
+`changePassword`; backups made before the change keep the plain text.
 
 ## Dropped
 

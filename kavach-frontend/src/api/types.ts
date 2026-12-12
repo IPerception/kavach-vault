@@ -2,6 +2,8 @@ export interface VaultStatus {
   initialized: boolean
   /** Non-secret per-vault id (absent before setup); keys the remembered username. */
   vaultId?: string
+  /** Profile name; null when Kavach runs without profiles (explicit data dir). */
+  profile?: string | null
 }
 
 export interface CredentialSummary {

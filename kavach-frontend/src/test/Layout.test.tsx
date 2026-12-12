@@ -42,8 +42,9 @@ function health(id: number, strengthScore: CredentialHealth['strengthScore']): C
 // Link text is a label span plus a count span; jsdom has no CSS, so no space between them.
 const withCount = (label: string, count: number) => new RegExp(`^${label}\\s*${count}$`)
 
-function renderLayout(path = '/dashboard') {
+function renderLayout(path = '/dashboard', status?: { vaultId?: string; profile?: string | null }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (status) client.setQueryData(['vault-status'], { initialized: true, ...status })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -205,5 +206,26 @@ describe('Layout', () => {
     renderLayout('/dashboard')
     await screen.findByRole('link', { name: withCount('Health', 2) })
     expect(screen.queryByRole('link', { name: 'Review in Health' })).not.toBeInTheDocument()
+  })
+
+  it('shows the profile in the status bar when there is one', async () => {
+    renderLayout('/dashboard', { vaultId: 'v1', profile: 'Anita' })
+    expect(await screen.findByText('profile: Anita')).toBeInTheDocument()
+  })
+
+  it('shows no profile in the status bar without one', async () => {
+    renderLayout('/dashboard', { vaultId: 'v1', profile: null })
+    await screen.findByRole('link', { name: withCount('Documents', 3) })
+    expect(screen.queryByText(/^profile:/)).not.toBeInTheDocument()
+  })
+
+  it('applies the expiry period of the current vault only', async () => {
+    // item 2 is 100 days old: stale under the 90-day default, fine under 180.
+    localStorage.setItem('kavach_expiry_days:vault-a', '180')
+    const { unmount } = renderLayout('/dashboard', { vaultId: 'vault-a' })
+    expect(await screen.findByRole('link', { name: withCount('Health', 1) })).toBeInTheDocument()
+    unmount()
+    renderLayout('/dashboard', { vaultId: 'vault-b' })
+    expect(await screen.findByRole('link', { name: withCount('Health', 2) })).toBeInTheDocument()
   })
 })

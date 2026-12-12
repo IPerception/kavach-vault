@@ -15,6 +15,7 @@ export function LockScreen() {
   const { unlock } = useKavachStore()
   const { data: vaultStatus } = useVaultStatus()
   const vaultId = vaultStatus?.vaultId
+  const profile = vaultStatus?.profile
   const storedUsername = rememberedUsername(vaultId)
 
   const schema = z.object({
@@ -57,6 +58,18 @@ export function LockScreen() {
         </span>
       </div>
 
+      {profile && (
+        <p className="mb-3 text-xs text-muted">
+          Profile{' '}
+          <span
+            data-testid="profile-chip"
+            className="ml-1 inline-flex items-center rounded-full border border-chip-border bg-chip px-2.5 py-0.5 font-mono text-2xs text-soft"
+          >
+            {profile}
+          </span>
+        </p>
+      )}
+
       <p className="mb-4 text-sm text-soft">
         {storedUsername ? (
           <>
@@ -91,6 +104,13 @@ export function LockScreen() {
         </Button>
         <p className="text-center text-xs text-muted">5 failed attempts lock unlocking for 15 minutes.</p>
       </form>
+
+      {/* Only a hint: the browser cannot start another Kavach process itself. */}
+      {profile && (
+        <p data-testid="other-profile-hint" className="mt-2 text-center text-xs text-muted">
+          Not {profile}? Choose Switch profile... from the Kavach tray icon, or start Kavach again.
+        </p>
+      )}
     </BrandHero>
   )
 }

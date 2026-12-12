@@ -8,6 +8,7 @@ import { useVaultAttention } from '../hooks/useVaultAttention'
 import { listDocuments } from '../api/documents'
 import { tagCounts } from '../lib/attention'
 import { itemLinkState } from '../lib/itemRoutes'
+import { useVaultStatus } from '../lib/rememberedUser'
 import { AutoLockTimer } from './AutoLockTimer'
 import { ExpiryBanner } from './ExpiryBanner'
 import { Button } from './ui/Button'
@@ -66,6 +67,8 @@ export function Layout() {
   const { pathname, search } = location
   const navigate = useNavigate()
   const { credentials, summary } = useVaultAttention()
+  const { data: vaultStatus } = useVaultStatus()
+  const profile = vaultStatus?.profile
   // Same query (and cache) as the Documents screen, so the count costs no extra request there.
   const { data: documents } = useQuery({ queryKey: ['documents'], queryFn: listDocuments })
 
@@ -174,6 +177,7 @@ export function Layout() {
           <span className="h-[7px] w-[7px] rounded-full bg-ok-bar" aria-hidden="true" />
           unlocked
         </span>
+        {profile && <span>profile: {profile}</span>}
         <AutoLockTimer prefix="auto-lock" />
         <span>
           {credentials.length} {credentials.length === 1 ? 'item' : 'items'}

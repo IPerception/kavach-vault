@@ -15,8 +15,9 @@ vi.mock('../api/backup', () => ({
   runBackupNow: vi.fn(),
 }))
 
-function renderSettings() {
+function renderSettings(vaultId?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (vaultId) client.setQueryData(['vault-status'], { initialized: true, vaultId })
   render(
     <QueryClientProvider client={client}>
       <Settings />
@@ -87,7 +88,51 @@ describe('Settings', () => {
     expect(await screen.findByText(/2 document files are missing from the vault/)).toBeInTheDocument()
   })
 
+  describe('password expiry per vault', () => {
+    beforeEach(() => localStorage.clear())
+
+    it('shows each vault its own period', () => {
+      localStorage.setItem('kavach_expiry_days:vault-a', '180')
+      localStorage.setItem('kavach_expiry_days:vault-b', '60')
+      renderSettings('vault-a')
+      expect(screen.getByText('Remind when passwords are older than 180 days')).toBeInTheDocument()
+    })
+
+    it('falls back to the old unkeyed value until the vault saves its own', async () => {
+      localStorage.setItem('kavach_expiry_days', '365')
+      renderSettings('vault-a')
+      expect(screen.getByText('Remind when passwords are older than 365 days')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /Password expiry/ }))
+      await userEvent.selectOptions(await screen.findByLabelText('Expiry period'), '60')
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(localStorage.getItem('kavach_expiry_days:vault-a')).toBe('60')
+      expect(localStorage.getItem('kavach_expiry_days')).toBe('365') // other vaults still inherit it
+      expect(await screen.findByText('Remind when passwords are older than 60 days')).toBeInTheDocument()
+    })
+
+    it('defaults to 90 days with nothing stored', () => {
+      renderSettings('vault-a')
+      expect(screen.getByText('Remind when passwords are older than 90 days')).toBeInTheDocument()
+    })
+  })
+
   describe('backup destination', () => {
+    it('shows where backups really go when the folder differs from the destination', async () => {
+      vi.mocked(getBackupDestination).mockResolvedValue({ destination: 'D:\\Backups', folder: 'D:\\Backups\\Anita' })
+      renderSettings()
+      await openBackup()
+      expect(screen.getByTestId('backup-current')).toHaveTextContent('Backups go to D:\\Backups\\Anita')
+    })
+
+    it('shows no extra line when the folder equals the destination', async () => {
+      vi.mocked(getBackupDestination).mockResolvedValue({ destination: 'D:\\Backups', folder: 'D:\\Backups' })
+      renderSettings()
+      await openBackup()
+      expect(screen.getByTestId('backup-current')).not.toHaveTextContent('Backups go to')
+    })
+
     it('shows the saved folder and the last backup time', async () => {
       vi.mocked(getBackupDestination).mockResolvedValue({ destination: 'D:\\Backups', lastBackupAt: '2026-12-04T12:05:00' })
       renderSettings()
