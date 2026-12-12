@@ -13,8 +13,7 @@ import { cn } from '../components/ui/cn'
 import type { BreachResult, CredentialHealth } from '../api/types'
 import { getExpiryDays } from '../hooks/useExpiryCheck'
 import { itemLinkState } from '../lib/itemRoutes'
-
-const STALE_DAYS = getExpiryDays()
+import { useVaultStatus } from '../lib/rememberedUser'
 
 type IssueTone = 'ok' | 'fair' | 'weak' | 'neutral'
 
@@ -24,16 +23,18 @@ const STRENGTH_TONE: Record<StrengthBucket, IssueTone> = {
   strong: 'ok',
 }
 
-function issueTags(c: CredentialHealth) {
+function issueTags(c: CredentialHealth, staleDays: number) {
   const tags: { label: string; tone: IssueTone }[] = []
   if (strengthBucket(c.strengthScore) === 'weak') tags.push({ label: c.strengthLabel, tone: 'weak' })
   if (c.duplicate) tags.push({ label: 'Duplicate', tone: 'fair' })
-  if (isStale(passwordAgeDate(c), STALE_DAYS)) tags.push({ label: 'Stale', tone: 'neutral' })
+  if (isStale(passwordAgeDate(c), staleDays)) tags.push({ label: 'Stale', tone: 'neutral' })
   return tags
 }
 
 export function HealthReport() {
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const { data: vaultStatus } = useVaultStatus()
+  const STALE_DAYS = getExpiryDays(vaultStatus?.vaultId)
 
   const { data: items = [], isLoading } = useVaultHealth()
 
@@ -54,7 +55,7 @@ export function HealthReport() {
   const weak = items.filter((c) => strengthBucket(c.strengthScore) === 'weak').length
   const dupes = items.filter((c) => c.duplicate).length
   const stale = items.filter((c) => isStale(passwordAgeDate(c), STALE_DAYS)).length
-  const totalIssues = items.filter((c) => issueTags(c).length > 0).length
+  const totalIssues = items.filter((c) => issueTags(c, STALE_DAYS).length > 0).length
 
   return (
     <div className="space-y-6">
@@ -153,9 +154,9 @@ export function HealthReport() {
             </CardHeader>
             <ul className="divide-y divide-border">
               {items
-                .filter((c) => issueTags(c).length > 0 || breachMap.get(c.id)?.breached)
+                .filter((c) => issueTags(c, STALE_DAYS).length > 0 || breachMap.get(c.id)?.breached)
                 .map((c) => (
-                  <CredentialRow key={c.id} item={c} breach={breachMap.get(c.id)} />
+                  <CredentialRow key={c.id} item={c} breach={breachMap.get(c.id)} staleDays={STALE_DAYS} />
                 ))}
             </ul>
           </Card>
@@ -193,9 +194,9 @@ function Stat({
   )
 }
 
-function CredentialRow({ item, breach }: { item: CredentialHealth; breach?: BreachResult }) {
+function CredentialRow({ item, breach, staleDays }: { item: CredentialHealth; breach?: BreachResult; staleDays: number }) {
   const location = useLocation()
-  const tags = issueTags(item)
+  const tags = issueTags(item, staleDays)
   return (
     <li className="flex items-center justify-between px-1 py-3">
       <div className="flex min-w-0 flex-col gap-1">

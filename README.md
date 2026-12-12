@@ -39,9 +39,11 @@ mvn clean install -P native-installer
 ```
 
 Output: `dist/Kavach/Kavach.exe` (Windows). Launch it directly.
-Kavach opens your browser, adds a shield to the system tray (Open Kavach / Lock vault / Exit),
-and running `Kavach.exe` again just reopens the browser.
-It has no window of its own; its log is in `~/.kavach/logs/kavach.log`.
+Kavach opens your browser, adds a shield to the system tray (Open Kavach / Lock vault / Switch profile... / Exit),
+and running `Kavach.exe` again shows the profile picker; choosing a profile that is already
+open just opens it in a new browser tab.
+It has no window of its own; its log is in the profile's folder (`logs/kavach.log`, see
+[Profiles](#profiles)).
 
 **Option 2 — JAR**
 
@@ -53,10 +55,12 @@ mvn clean package
 java -jar kavach-backend/target/kavach.jar
 ```
 
-Kavach opens your browser at its address (`https://localhost:8080`, or 8090/8100 if 8080 is
-taken); where there is no desktop it stays quiet, so open the printed address by hand. Running
-it again for the same data folder reopens the browser instead of starting a second copy. The
-current address is in `~/.kavach/kavach.port`.
+Kavach asks which profile to open (see [Profiles](#profiles)), then opens your browser at its
+address (`https://localhost:8080` for the first profile; other profiles use 8090, 8100 ... up
+to 8190). Where there is no desktop it stays quiet and does not show the picker, so pass
+`--profile=<name>` or `--new-profile=<name>` and open the printed address by hand. Running it
+again for the same profile reopens the browser instead of starting a second copy. The
+current address is in `kavach.port` in the profile's folder.
 
 > **First launch only:** the browser will show a "Your connection is not private" warning because
 > Kavach uses a self-signed certificate for localhost HTTPS. Click **Advanced** then
@@ -72,6 +76,10 @@ mvn spring-boot:run -pl kavach-backend
 # Terminal 2: frontend (with hot reload, proxies /api to localhost:8080)
 cd kavach-frontend && npm run dev
 ```
+
+Dev mode also shows the profile picker (or pass `--profile=<name>` as a program argument). The
+frontend dev server proxies to port 8080, so run the profile that owns 8080 (the first one
+you created) when using it.
 
 ---
 
@@ -95,44 +103,88 @@ jar on a throwaway vault, fills it with demo data and captures each screen with 
 
 ## Data storage
 
-The database and config live in `~/.kavach/` (created on first launch):
+Each profile's database and config live in its own folder, `~/.kavach/profiles/<name>/`
+(created when you make the profile):
 
-| Platform | Path                              |
-|----------|-----------------------------------|
-| Windows  | `%USERPROFILE%\.kavach\kavach.db` |
-| macOS    | `~/.kavach/kavach.db`             |
-| Linux    | `~/.kavach/kavach.db`             |
+| Platform | Path                                            |
+|----------|-------------------------------------------------|
+| Windows  | `%USERPROFILE%\.kavach\profiles\<name>\kavach.db` |
+| macOS    | `~/.kavach/profiles/<name>/kavach.db`           |
+| Linux    | `~/.kavach/profiles/<name>/kavach.db`           |
 
-Encrypted documents are stored beside the database in `~/.kavach/documents/` as `.kvdoc` files.
+Encrypted documents are stored beside the database in `documents/` as `.kvdoc` files. The
+`~/.kavach` folder itself holds only the shared localhost certificate.
+
+### Profiles
+
+A profile is a separate vault: its own master password, authenticator, documents and backups.
+Use one per person when several people share a computer. (Tags organise one person's items;
+they do not separate vaults.)
+
+- **Picker.** Every launch of `Kavach.exe` (or the jar) shows a list of profiles: choose one
+  and click Open, or click New profile... and type a name (1 to 32 letters, digits, `-` or
+  `_`, starting with a letter or digit; not case sensitive; not a Windows reserved name such
+  as `CON` or `NUL`). A new profile starts at the setup wizard. Cancel quits.
+- **Shortcuts.** Skip the picker with `Kavach.exe --profile=Anita` (the profile must exist).
+  Make one desktop shortcut per person, with that in the shortcut's Target. `--new-profile=Anita`
+  creates it and starts it.
+- **Several at once.** Each open profile is its own Kavach process with its own tray icon and
+  its own browser address (8080, 8090, ...). The tray menu has **Switch profile...** to open
+  another. The tab title and status bar show which profile you are in.
+- **Deleting a profile.** There is no delete button yet. Exit that profile, then delete its
+  folder `~/.kavach/profiles/<name>/` by hand. This removes its database and documents for
+  good; backups in your backup folder are separate.
+- **Upgrading from a version without profiles.** The old vault files directly in `~/.kavach`
+  are not migrated. Kavach ignores them and does not delete them; you start with no profiles
+  and create one, which runs the setup wizard.
+
+#### What profiles protect, and what they do not
+
+Profiles keep vaults apart inside Kavach. They do not protect the files from someone using the
+same Windows (or macOS/Linux) login: that person can open `~/.kavach/profiles/` and copy,
+replace or delete any profile's folder.
+
+- **Still protected in a copied folder:** passwords, secure-note text, documents and the
+  authenticator secret. They are encrypted, and opening them needs that profile's master
+  password. A copy can be attacked by guessing offline, with no lockout, so use a strong one.
+- **Readable in a copied folder:** item titles, usernames, website addresses, tags, dates and
+  the notes field on password entries. These are not encrypted in the database. Do not put
+  secrets in the notes field; use a secure note.
+- **Deletion:** only a backup helps. Keep it somewhere the other person cannot change.
+
+For real separation, give each person their own login on the computer. Each login then has its
+own `~/.kavach` folder.
 
 ### Backups
 
 Choose a folder in **Settings > Backup destination**. Kavach then backs up on every startup
-and whenever you click **Back up now**: a consistent copy of the database (newest 5 kept) and
-the encrypted document files. Everything in the folder stays encrypted. To restore, see
+and whenever you click **Back up now**, into a subfolder named after the profile: a consistent
+copy of the database (newest 5 kept) and the encrypted document files. What is encrypted in the vault
+stays encrypted in the backup (see the list above for what is not). To restore, see
 [docs/BACKUP.md](docs/BACKUP.md).
 
-For a manual snapshot of all of `~/.kavach` (database, WAL files, encrypted documents, TLS
-keystore), close Kavach and run `scripts/backup-kavach.ps1` in PowerShell. It writes a verified,
+For a manual snapshot of one profile (database, WAL files, encrypted documents), close that
+profile and run `scripts/backup-kavach.ps1 -Profile <name>` in PowerShell. It writes a verified,
 timestamped zip to `~\KavachBackups` by default and keeps the newest 10 (`-Destination` and `-Keep` override
-this). It refuses to run while Kavach is open. The zip contains TLS key material, so keep
-the destination private.
+this). It refuses to run while that profile is open, and does not copy other profiles or the
+shared TLS certificate.
 
 ```powershell
-.\scripts\backup-kavach.ps1 -Destination D:\Backups\Kavach -Keep 20
+.\scripts\backup-kavach.ps1 -Profile Anita -Destination D:\Backups\Kavach -Keep 20
 ```
 
 ---
 
 ## First launch
 
-On first launch, Kavach runs a one-time setup wizard:
+On first launch, create a profile in the picker; Kavach then runs a one-time setup wizard for it:
 
 1. Create your master username and password.
 2. Scan the QR code with an authenticator app (Google Authenticator, Authy, or any TOTP app).
 3. Confirm with the 6-digit code to open your vault.
 
-The master password is never stored. It derives an AES-256 key that encrypts everything at rest.
+The master password is never stored. It derives an AES-256 key that protects your
+passwords, secure notes, documents and authenticator secret.
 If forgotten, vault data is unrecoverable.
 
 ---

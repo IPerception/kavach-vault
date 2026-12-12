@@ -14,10 +14,10 @@ vi.mock('../api/auth', async (importOriginal) => ({
 
 const VAULT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 
-function renderLock(vaultId: string | undefined = VAULT) {
+function renderLock(vaultId: string | undefined = VAULT, profile?: string | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   // App loads the status before showing the lock screen; seed the same cache entry.
-  client.setQueryData(['vault-status'], { initialized: true, vaultId })
+  client.setQueryData(['vault-status'], { initialized: true, vaultId, profile })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -43,6 +43,27 @@ describe('LockScreen', () => {
     expect(screen.getByText('PBKDF2 600k + AES-256-GCM')).toBeInTheDocument()
     expect(screen.getByText('local only')).toBeInTheDocument()
     expect(document.querySelector('img[src*="Kavach-Logo"]')).toBeNull()
+  })
+
+  it('shows the profile chip when the vault has a profile', () => {
+    renderLock(VAULT, 'Anita')
+    expect(screen.getByTestId('profile-chip')).toHaveTextContent('Anita')
+  })
+
+  it('shows no profile chip without a profile', () => {
+    renderLock(VAULT, null)
+    expect(screen.queryByTestId('profile-chip')).not.toBeInTheDocument()
+    renderLock(VAULT, undefined)
+    expect(screen.queryByTestId('profile-chip')).not.toBeInTheDocument()
+  })
+
+  it('tells another person how to open their own profile, only when there is a profile', () => {
+    renderLock(VAULT, null)
+    expect(screen.queryByTestId('other-profile-hint')).not.toBeInTheDocument()
+    renderLock(VAULT, 'Anita')
+    expect(screen.getByTestId('other-profile-hint')).toHaveTextContent(
+      'Not Anita? Choose Switch profile... from the Kavach tray icon, or start Kavach again.',
+    )
   })
 
   it('asks for the username only when none is stored', () => {

@@ -8,7 +8,7 @@
 
 ```mermaid
 graph TB
-    subgraph Browser["Browser (localhost:8080)"]
+    subgraph Browser["Browser (localhost:port)"]
         direction TB
         React["React 19 + TypeScript"]
         Zustand["Zustand\nAuth / Lock State"]
@@ -16,7 +16,7 @@ graph TB
         RHF["React Hook Form + Zod\nInput Validation"]
     end
 
-    subgraph SpringBoot["Spring Boot Backend (localhost:8080)"]
+    subgraph SpringBoot["Spring Boot Backend (localhost:port)"]
         direction TB
         SC["Spring Security Filter Chain"]
 
@@ -362,7 +362,7 @@ Rejected alternatives:
 PDFs and images (PDF, PNG, JPEG, GIF, WebP; 50 MB each, chosen by magic bytes, never by
 file name) are stored encrypted beside the database, not inside it.
 
-**Layout on disk** (`~/.kavach/` by default, `kavach.data.dir`):
+**Layout on disk** (one profile's data folder, `~/.kavach/profiles/<name>/`; section 11):
 
 ```
 kavach.db                        document rows: encrypted title, mime type, size, file id, wrapped DEK
@@ -425,3 +425,86 @@ demand; its worker, cmaps and standard fonts are same-origin files under `/pdfjs
 from `node_modules` by `scripts/copy-pdfjs-assets.mjs`), run with `useWasm: false` and
 `disableFontFace: true`, and draw to a canvas only. The CSP gained only `img-src 'self' blob:`
 and `object-src 'none'`; workers fall under `default-src 'self'`.
+
+## 11. Profiles
+
+A profile is a separate vault for a different person on the same computer: its own master
+password, authenticator, keys, documents and backups. Profiles are not sections of one vault.
+There is no "default" profile and nothing is shared between profiles except the localhost
+TLS certificate.
+
+**Layout on disk:**
+
+```
+~/.kavach/
+  kavach.p12, tls.key, tls.lock    machine-wide: shared localhost certificate (tls.lock guards creating it)
+  profiles/<name>/                 one complete vault per profile (the "data folder")
+    profile.properties             port=<preferred port>
+    kavach.db, documents/, logs/, backup-destination.txt   as in section 10
+    kavach.port, kavach.lock       present while that profile runs
+```
+
+Files directly in `~/.kavach` from before profiles (`kavach.db`, `documents/`, ...) are not
+migrated: Kavach ignores them and never deletes them. Upgrading starts with no profiles.
+
+**Names.** `^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`, unique ignoring case (shown as typed), and not a
+Windows reserved name (CON, PRN, AUX, NUL, COM1-9, LPT1-9). A name reaches the file system
+only through `Profiles.dataDirFor`, which validates it and checks the result stays inside
+`profiles/`. There is no rename or delete: to delete a profile, close it and remove its
+folder by hand.
+
+**Launch rules** (`ProfileSelection.resolve`, called first in `KavachApplication.main`):
+
+1. `kavach.data.dir` set explicitly (tests, the Playwright harness, dev): used as-is, no
+   profile, no picker, certificate in that folder. Same behaviour as before profiles.
+2. `--profile=<name>`: the folder must exist, else an error (never auto-created, so a typo
+   cannot make a new empty vault).
+3. `--new-profile=<name>`: creates the profile and starts it. Using both flags is an error.
+4. Neither flag: the Swing picker (`ProfilePicker`: Open, New profile..., Cancel) on every
+   launch, never "reopen the last one". Cancel exits 0.
+5. Neither flag and not interactive (headless, or `kavach.open-browser=false`): error
+   "No profile given", exit 1.
+
+Errors go to `<root>/logs/kavach.log` (`StartupFailureLog`), stderr, and a dialog when
+interactive. The two flags are stripped from the arguments before Spring sees them.
+`main` then sets the system properties `kavach.data.dir`, `kavach.profile` and
+`kavach.preferred-port` and continues as before: `InstanceLock` on the profile's folder,
+`SecondLaunch`, certificate, Spring.
+
+**One process per profile.** Each profile is its own JVM with its own `SessionKeyStore`,
+master key, random JWT signing key, session id, rate limiters, TOTP replay state and
+database. Running the same profile twice takes the second-launch path (opens the browser at
+the running one). The tray menu gains "Switch profile..." (`ProfileLauncher`): it shows the
+picker and starts another Kavach process with `--profile=<name>` or `--new-profile=<name>`
+(the packaged `Kavach.exe` via `jpackage.app-path`, or `java -jar` for a jar run; the item is
+hidden when neither applies). The tooltip reads "Kavach - <name>". Exiting one profile does
+not stop the others. Each running profile has its own tray icon.
+
+**Ports.** `PortSelector` tries `kavach.preferred-port` first (a profile's `port` in
+`profile.properties`: the lowest free one of 8080, 8090, ... 8190 among existing profiles at
+creation, none once all 12 are taken), then 8080 to 8190 in steps of 10, then an
+OS-assigned port. `kavach.port` is written from the port the server actually bound, in the
+profile's folder. With more than 12 running
+profiles the OS-assigned port is used, and the browser asks about the certificate again for that run.
+The browser sees each profile as a separate origin, so the remembered username (keyed by
+`vaultId`), the colour mode and, from this release, the expiry-reminder settings (keyed by
+`vaultId`) are stored per port.
+
+**Session cookie.** The JWT cookie is `kavach-token-<lower-cased profile>` (`kavach-token`
+without a profile). Cookies ignore ports, so one shared name would let profiles on
+`localhost:8080` and `localhost:8090` overwrite and log each other out. `JwtAuthFilter` reads
+and clears only its own cookie. The name is not the security boundary: a token for another
+profile fails because each process signs with its own random key (unless `kavach.jwt.secret`
+is set) and checks the per-unlock `sid` against its own `SessionKeyStore`. Known and not
+new: `SameSite=Strict` does not separate localhost ports.
+
+**Shared certificate.** `kavach.p12` and `tls.key` stay in `~/.kavach` so the browser trusts
+one certificate for every port. `CertificateService.ensureCertificateLocked` creates it under
+an OS file lock on `tls.lock`, so two first launches cannot write a mismatched pair.
+
+**Backups.** Per-profile subfolder in the destination: see [BACKUP.md](BACKUP.md).
+
+**Frontend.** `/api/auth/status` returns `profile` (null when started with an explicit data
+dir). When it is non-null the lock screen shows a profile chip, the status bar shows the
+name and `document.title` is "Kavach - <name>". Settings shows the effective backup folder
+(`GET /api/backup` returns `folder`).

@@ -10,7 +10,8 @@ import { exportVault } from '../api/credentials'
 import { getBackupDestination, setBackupDestination, clearBackupDestination, runBackupNow, type BackupSettings } from '../api/backup'
 import { isAxiosError } from 'axios'
 import { useKavachStore } from '../store/useKavachStore'
-import { EXPIRY_DAYS_KEY, EXPIRY_WARNING_KEY, DEFAULT_EXPIRY_DAYS, DEFAULT_WARNING_DAYS } from '../hooks/useExpiryCheck'
+import { getExpiryDays, getWarningDays, saveExpirySettings } from '../hooks/useExpiryCheck'
+import { useVaultStatus } from '../lib/rememberedUser'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Button } from '../components/ui/Button'
@@ -259,6 +260,7 @@ function formatBackupTime(local: string): string {
 function BackupBody({ initial }: { initial: BackupSettings }) {
   const [saved, setSaved] = useState(initial.destination)
   const [lastBackupAt, setLastBackupAt] = useState(initial.lastBackupAt)
+  const [folder, setFolder] = useState(initial.folder)
   const [backupPath, setBackupPath] = useState(initial.destination)
   const [backupStatus, setBackupStatus] = useState<string | null>(null)
   const [backupError, setBackupError] = useState<string | null>(null)
@@ -271,13 +273,20 @@ function BackupBody({ initial }: { initial: BackupSettings }) {
 
   const clearMessages = () => { setBackupStatus(null); setBackupWarning(null); setBackupError(null) }
 
+  /** Re-reads the last backup time and the effective folder after a change. */
+  const refreshBackupInfo = async () => {
+    const current = await getBackupDestination().catch(() => null)
+    setLastBackupAt(current?.lastBackupAt)
+    setFolder(current?.folder)
+  }
+
   /** Saves the typed path; true when it is now the saved destination. */
   const saveTyped = async (): Promise<boolean> => {
     try {
       await setBackupDestination(typed)
       setSaved(typed)
       setBackupPath(typed)
-      setLastBackupAt((await getBackupDestination().catch(() => null))?.lastBackupAt)
+      await refreshBackupInfo()
       return true
     } catch (err) {
       setBackupError(serverReason(err, 'Could not save. Make sure the folder exists.'))
@@ -299,6 +308,7 @@ function BackupBody({ initial }: { initial: BackupSettings }) {
       setSaved('')
       setBackupPath('')
       setLastBackupAt(undefined)
+      setFolder(undefined)
       setConfirmingOff(false)
       setBackupStatus('Automatic backups are off. Backups already in the folder were kept.')
     },
@@ -312,7 +322,7 @@ function BackupBody({ initial }: { initial: BackupSettings }) {
       // A typed but unsaved path is saved first, so the backup goes where the field says.
       if (dirty && typed && !(await saveTyped())) return
       const result = await runBackupNow()
-      setLastBackupAt((await getBackupDestination().catch(() => null))?.lastBackupAt)
+      await refreshBackupInfo()
       setBackupStatus(
         `Backup saved to: ${result.path}` +
           (result.documentsCopied > 0
@@ -340,6 +350,12 @@ function BackupBody({ initial }: { initial: BackupSettings }) {
               <span className="font-semibold">Backing up to </span>
               <span className="font-mono break-all">{saved}</span>
             </p>
+            {folder && folder !== saved && (
+              <p className="mt-1">
+                <span className="font-semibold">Backups go to </span>
+                <span className="font-mono break-all">{folder}</span>
+              </p>
+            )}
             <p className="mt-1 text-muted">
               {lastBackupAt ? `Last backup: ${formatBackupTime(lastBackupAt)}` : 'No backup in this folder yet.'}
             </p>
@@ -505,18 +521,17 @@ export function Settings() {
   }
 
   // --- password expiry ---
-  const [expiryDays, setExpiryDays] = useState(
-    () => parseInt(localStorage.getItem(EXPIRY_DAYS_KEY) ?? String(DEFAULT_EXPIRY_DAYS))
-  )
-  const [warningDays, setWarningDays] = useState(
-    () => parseInt(localStorage.getItem(EXPIRY_WARNING_KEY) ?? String(DEFAULT_WARNING_DAYS))
-  )
+  // Kept per vault (see hooks/useExpiryCheck.ts); read on every render so it follows the
+  // status query, and `saved` re-renders after a save.
+  const { data: vaultStatus } = useVaultStatus()
+  const vaultId = vaultStatus?.vaultId
+  const [, setSavedTick] = useState(0)
+  const expiryDays = getExpiryDays(vaultId)
+  const warningDays = getWarningDays(vaultId)
 
   function saveExpiry(nextExpiryDays: number, nextWarningDays: number) {
-    localStorage.setItem(EXPIRY_DAYS_KEY, String(nextExpiryDays))
-    localStorage.setItem(EXPIRY_WARNING_KEY, String(nextWarningDays))
-    setExpiryDays(nextExpiryDays)
-    setWarningDays(nextWarningDays)
+    saveExpirySettings(vaultId, nextExpiryDays, nextWarningDays)
+    setSavedTick((n) => n + 1)
     closeModal()
   }
 

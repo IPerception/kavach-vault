@@ -3,6 +3,8 @@ import client from './client'
 export interface BackupSettings {
   /** Saved destination folder, '' when automatic backups are off. */
   destination: string
+  /** Where backups actually go: the destination plus this profile's subfolder; absent when off. */
+  folder?: string
   /** Local time (no zone) of the newest kavach-backup-*.db there; absent when there is none. */
   lastBackupAt?: string
 }

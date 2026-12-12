@@ -22,6 +22,28 @@ function renderApp() {
   )
 }
 
+describe('App page title', () => {
+  const original = document.title
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useKavachStore.setState({ status: 'loading' })
+  })
+
+  it('names the profile in the title', async () => {
+    vi.mocked(getVaultStatus).mockResolvedValue({ initialized: true, vaultId: 'v', profile: 'Anita' })
+    renderApp()
+    await waitFor(() => expect(document.title).toBe('Kavach - Anita'))
+  })
+
+  it('keeps the original title without a profile', async () => {
+    vi.mocked(getVaultStatus).mockResolvedValue({ initialized: true, vaultId: 'v', profile: null })
+    renderApp()
+    await waitFor(() => expect(useKavachStore.getState().status).toBe('locked'))
+    expect(document.title).toBe(original)
+  })
+})
+
 describe('App startup when the backend is unreachable', () => {
   beforeEach(() => {
     vi.clearAllMocks()
