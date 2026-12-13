@@ -274,7 +274,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.7.0**.
+Current release: **v1.8.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -458,9 +458,9 @@ docs/ARCHITECTURE.md s11, docs/BACKUP.md.
   folder; lock-screen hint for a second person. README "What profiles protect" lists what is
   not encrypted (Planned "Encrypt item titles...").
 
-### Unreleased (next release)
+### Released in v1.8.0
 
-**Exports with their own password** -- an export opens in any Kavach vault. Before, it was
+**Exports with their own password** (#80) -- an export opens in any Kavach vault. Before, it was
 encrypted under the vault's own master key (password + per-vault salt), so it opened only in
 the vault that made it, until the next master-password change. Design:
 `docs/notes/portable-export-plan.md`; docs/ENCRYPTION.md "Export files".
@@ -471,7 +471,6 @@ the vault that made it, until the next master-password change. Design:
   the password, so without a code an unlocked vault could be read in full.
 - **Documents are not included** (owner decision); the dialog points to backups.
 - Favourites and password age survive an import. Audit: `VAULT_EXPORTED`, `VAULT_IMPORTED`.
-- Release notes: exports made by 1.7.0 or earlier do not gain an export password; export again.
 
 ## Planned Features (in priority order)
 
