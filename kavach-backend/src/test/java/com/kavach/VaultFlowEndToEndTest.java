@@ -1,7 +1,11 @@
 package com.kavach;
 
 import com.kavach.auth.JwtService;
+import com.kavach.crypto.EncryptionService;
+import com.kavach.crypto.KeyDerivationService;
 import com.kavach.crypto.SessionKeyStore;
+import com.kavach.domain.Credential;
+import com.kavach.dto.request.CreateNoteRequest;
 import com.kavach.dto.request.ChangePasswordRequest;
 import com.kavach.dto.request.CreateCredentialRequest;
 import com.kavach.dto.request.LoginRequest;
@@ -25,10 +29,18 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.List;
 
 import static com.kavach.TestConstants.VALID_NEW_PASSWORD;
 import static com.kavach.TestConstants.VALID_PASSWORD;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -55,6 +67,8 @@ class VaultFlowEndToEndTest {
     @Autowired DocumentRepository documentRepository;
     @Autowired SessionKeyStore sessionKeyStore;
     @Autowired JwtService jwtService;
+    @Autowired EncryptionService encryptionService;
+    @Autowired KeyDerivationService keyDerivationService;
     @MockitoBean TimeProvider totpTimeProvider;
 
     @BeforeEach
@@ -129,5 +143,297 @@ class VaultFlowEndToEndTest {
                 .contentType(MediaType.APPLICATION_JSON).content(json(new RevealRequest(fresh))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("CODE_ALREADY_USED"));
+    }
+
+    // --- export with its own password ---
+
+    private static final String EXPORT_PASSWORD = "Exp0rt!Passw0rd";
+    private static long exportClock = START_SECONDS + 100_000L;
+
+    private record Vault(Cookie cookie, String secret) {}
+
+    /** Next time step, so every code in these tests is newer than the last one accepted. */
+    private long nextStep() throws Exception {
+        exportClock += 30;
+        clockAt(exportClock);
+        return exportClock;
+    }
+
+    private Vault newVault(String username, String masterPassword) throws Exception {
+        sessionKeyStore.clear();
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new RegisterRequest(username, username + "@example.com", masterPassword))))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new LoginRequest(username, masterPassword))))
+                .andExpect(status().isOk());
+        Cookie cookie = new Cookie(JwtService.COOKIE_NAME,
+                jwtService.generateToken(username, sessionKeyStore.getSessionId()));
+        long now = nextStep();
+        MvcResult setup = mockMvc.perform(post("/api/auth/totp/setup").cookie(cookie))
+                .andExpect(status().isOk()).andReturn();
+        String secret = objectMapper.readTree(setup.getResponse().getContentAsString()).get("secret").asString();
+        mockMvc.perform(post("/api/auth/totp/confirm").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new TotpConfirmRequest(codeAt(secret, now)))))
+                .andExpect(status().isOk());
+        return new Vault(cookie, secret);
+    }
+
+    private void wipeVault() {
+        sessionKeyStore.clear();
+        auditLogRepository.deleteAllInBatch();
+        credentialRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
+    }
+
+    private long create(Vault v, String purpose, String password, String url, String notes, List<String> tags)
+            throws Exception {
+        MvcResult r = mockMvc.perform(post("/api/credentials").cookie(v.cookie())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(new CreateCredentialRequest(purpose, "user-" + purpose, password, url, notes, tags))))
+                .andExpect(status().isCreated()).andReturn();
+        String location = r.getResponse().getHeader("Location");
+        return Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+    }
+
+    private String exportBody(String password, String code) throws Exception {
+        return json(java.util.Map.of("password", password, "otp", code));
+    }
+
+    private MvcResult export(Vault v, String password) throws Exception {
+        String code = codeAt(v.secret(), nextStep());
+        return mockMvc.perform(post("/api/credentials/export").cookie(v.cookie())
+                .contentType(MediaType.APPLICATION_JSON).content(exportBody(password, code)))
+                .andExpect(status().isOk()).andReturn();
+    }
+
+    private String importBody(String exportJson, String password) throws Exception {
+        ObjectNode node = (ObjectNode) objectMapper.readTree(exportJson);
+        node.put("password", password);
+        return objectMapper.writeValueAsString(node);
+    }
+
+    private ResultActions importFile(Vault v, String body) throws Exception {
+        return mockMvc.perform(post("/api/credentials/import").cookie(v.cookie())
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private String reveal(Vault v, long id) throws Exception {
+        String code = codeAt(v.secret(), nextStep());
+        return objectMapper.readTree(mockMvc.perform(post("/api/credentials/" + id + "/reveal").cookie(v.cookie())
+                .contentType(MediaType.APPLICATION_JSON).content(json(new RevealRequest(code))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .get("password").asString();
+    }
+
+    @Test
+    void export_opensInAnotherVaultWithAnotherMasterPassword_andKeepsEverything() throws Exception {
+        Vault a = newVault("vaulta", VALID_PASSWORD);
+        long gmail = create(a, "Gmail", "gmailPw1!", "https://mail.google.com", "work account", List.of("mail", "work"));
+        mockMvc.perform(post("/api/credentials/notes").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new CreateNoteRequest("Wifi code", "the-secret-note-body", List.of("home")))))
+                .andExpect(status().isCreated());
+        mockMvc.perform(put("/api/credentials/" + gmail + "/favourite").cookie(a.cookie()))
+                .andExpect(status().isOk());
+        LocalDateTime old = LocalDateTime.now().minusYears(2).withNano(0);
+        Credential stored = credentialRepository.findAll().stream()
+                .filter(c -> c.getPurpose().equals("Gmail")).findFirst().orElseThrow();
+        stored.setPasswordChangedAt(old);
+        credentialRepository.save(stored);
+
+        String file = export(a, EXPORT_PASSWORD).getResponse().getContentAsString();
+
+        // Nothing about the contents is outside "data", and nothing readable is inside the file.
+        assertThat(objectMapper.readTree(file).propertyNames()).containsExactlyInAnyOrder(
+                "version", "kdf", "iterations", "salt", "data");
+        assertThat(objectMapper.readTree(file).get("version").asInt()).isEqualTo(2);
+        for (String secret : List.of("Gmail", "gmailPw1!", "user-Gmail", "mail.google.com", "work account",
+                "Wifi code", "the-secret-note-body")) {
+            assertThat(file).doesNotContain(secret);
+            assertThat(new String(Base64.getDecoder().decode(
+                    objectMapper.readTree(file).get("data").asString()), StandardCharsets.ISO_8859_1))
+                    .doesNotContain(secret);
+        }
+
+        // A different vault: new master password, new salt, new authenticator.
+        wipeVault();
+        Vault b = newVault("vaultb", VALID_NEW_PASSWORD);
+        importFile(b, importBody(file, EXPORT_PASSWORD))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imported").value(2))
+                .andExpect(jsonPath("$.skipped").value(0));
+
+        List<Credential> imported = credentialRepository.findAll();
+        assertThat(imported).hasSize(2);
+        Credential mail = imported.stream().filter(c -> c.getPurpose().equals("Gmail")).findFirst().orElseThrow();
+        Credential note = imported.stream().filter(c -> c.getPurpose().equals("Wifi code")).findFirst().orElseThrow();
+        assertThat(mail.isFavourite()).isTrue();
+        assertThat(mail.getPasswordChangedAt()).isEqualTo(old);
+        assertThat(mail.getTags()).isEqualTo("mail,work");
+        assertThat(mail.getUrl()).isEqualTo("https://mail.google.com");
+        assertThat(mail.getNotes()).isEqualTo("work account");
+        assertThat(mail.getUsername()).isEqualTo("user-Gmail");
+        assertThat(note.getCredentialType()).isEqualTo("NOTE");
+        assertThat(note.isFavourite()).isFalse();
+        assertThat(note.getTags()).isEqualTo("home");
+        assertThat(reveal(b, mail.getId())).isEqualTo("gmailPw1!");
+        assertThat(reveal(b, note.getId())).isEqualTo("the-secret-note-body");
+    }
+
+    @Test
+    void export_stillImportsAfterTheMasterPasswordChanges() throws Exception {
+        Vault a = newVault("changer", VALID_PASSWORD);
+        create(a, "Gmail", "gmailPw1!", "", "", null);
+        String file = export(a, EXPORT_PASSWORD).getResponse().getContentAsString();
+
+        mockMvc.perform(put("/api/auth/change-password").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new ChangePasswordRequest(VALID_PASSWORD, VALID_NEW_PASSWORD))))
+                .andExpect(status().isOk());
+        Cookie session = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new LoginRequest("changer", VALID_NEW_PASSWORD))))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(JwtService.COOKIE_NAME);
+        Vault after = new Vault(session, a.secret());
+        credentialRepository.deleteAllInBatch();
+
+        importFile(after, importBody(file, EXPORT_PASSWORD))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imported").value(1));
+        long id = credentialRepository.findAll().get(0).getId();
+        assertThat(reveal(after, id)).isEqualTo("gmailPw1!");
+    }
+
+    @Test
+    void import_wrongPasswordOrDamagedFile_isRefusedWithOneMessageAndImportsNothing() throws Exception {
+        Vault a = newVault("damaged", VALID_PASSWORD);
+        create(a, "Gmail", "gmailPw1!", "", "", null);
+        String file = export(a, EXPORT_PASSWORD).getResponse().getContentAsString();
+        credentialRepository.deleteAllInBatch();
+
+        ObjectNode flippedData = (ObjectNode) objectMapper.readTree(file);
+        byte[] data = Base64.getDecoder().decode(flippedData.get("data").asString());
+        data[data.length - 1] ^= 1;
+        flippedData.put("data", Base64.getEncoder().encodeToString(data));
+
+        ObjectNode otherSalt = (ObjectNode) objectMapper.readTree(file);
+        otherSalt.put("salt", Base64.getEncoder().encodeToString(new byte[16]));
+
+        ObjectNode otherIterations = (ObjectNode) objectMapper.readTree(file);
+        otherIterations.put("iterations", 600_001);
+
+        String[] bodies = {
+                importBody(file, "Wr0ng!Passw0rdXX"),
+                importBody(flippedData.toString(), EXPORT_PASSWORD),
+                importBody(otherSalt.toString(), EXPORT_PASSWORD),
+                importBody(otherIterations.toString(), EXPORT_PASSWORD)};
+        for (String body : bodies) {
+            importFile(a, body).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(
+                            "Could not open this file. The export password may be wrong, or the file may be damaged."));
+        }
+
+        // Out-of-range iterations and another kdf are refused before any derivation.
+        ObjectNode tooMany = (ObjectNode) objectMapper.readTree(file);
+        tooMany.put("iterations", 2_000_001);
+        importFile(a, importBody(tooMany.toString(), EXPORT_PASSWORD)).andExpect(status().isBadRequest());
+        ObjectNode otherKdf = (ObjectNode) objectMapper.readTree(file);
+        otherKdf.put("kdf", "PBKDF2WithHmacSHA1");
+        importFile(a, importBody(otherKdf.toString(), EXPORT_PASSWORD)).andExpect(status().isBadRequest());
+        ObjectNode unknownVersion = (ObjectNode) objectMapper.readTree(file);
+        unknownVersion.put("version", 3);
+        importFile(a, importBody(unknownVersion.toString(), EXPORT_PASSWORD)).andExpect(status().isBadRequest());
+
+        assertThat(credentialRepository.count()).isZero();
+        importFile(a, importBody(file, EXPORT_PASSWORD)).andExpect(jsonPath("$.imported").value(1));
+    }
+
+    @Test
+    void export_needsAFreshValidCode_andAWeakPasswordDoesNotSpendIt() throws Exception {
+        Vault a = newVault("coder", VALID_PASSWORD);
+        create(a, "Gmail", "gmailPw1!", "", "", null);
+
+        // Wrong code.
+        nextStep();
+        mockMvc.perform(post("/api/credentials/export").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(exportBody(EXPORT_PASSWORD, "000000")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data").doesNotExist());
+
+        // A weak password is refused before the code is checked, so the same code still works.
+        String code = codeAt(a.secret(), nextStep());
+        mockMvc.perform(post("/api/credentials/export").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(exportBody("weak", code)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/credentials/export").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(exportBody(EXPORT_PASSWORD, code)))
+                .andExpect(status().isOk());
+
+        // The same code again is a replay.
+        mockMvc.perform(post("/api/credentials/export").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(exportBody(EXPORT_PASSWORD, code)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("CODE_ALREADY_USED"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    void import_versionOneFile_opensInItsOwnVaultOnly() throws Exception {
+        Vault a = newVault("oldfile", VALID_PASSWORD);
+        String entries = "[{\"purpose\":\"Gmail\",\"username\":\"u\",\"password\":\"gmailPw1!\","
+                + "\"url\":\"\",\"notes\":\"\",\"tags\":null,\"credentialType\":\"PASSWORD\",\"favourite\":true}]";
+        byte[] blob = encryptionService.encrypt(entries.getBytes(StandardCharsets.UTF_8), sessionKeyStore.getKey());
+        String v1 = json(java.util.Map.of("version", 1, "data", Base64.getEncoder().encodeToString(blob)));
+
+        importFile(a, v1).andExpect(status().isOk()).andExpect(jsonPath("$.imported").value(1));
+        Credential row = credentialRepository.findAll().get(0);
+        assertThat(row.isFavourite()).isTrue();
+        assertThat(reveal(a, row.getId())).isEqualTo("gmailPw1!");
+
+        // After a master password change the vault has a new key: the old file no longer opens.
+        mockMvc.perform(put("/api/auth/change-password").cookie(a.cookie()).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new ChangePasswordRequest(VALID_PASSWORD, VALID_NEW_PASSWORD))))
+                .andExpect(status().isOk());
+        Cookie session = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new LoginRequest("oldfile", VALID_NEW_PASSWORD))))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(JwtService.COOKIE_NAME);
+        credentialRepository.deleteAllInBatch();
+        importFile(new Vault(session, a.secret()), v1)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", org.hamcrest.Matchers.containsString("only in the vault that made it")));
+        assertThat(credentialRepository.count()).isZero();
+    }
+
+    @Test
+    void exportAndImport_areRecordedInTheAuditLog() throws Exception {
+        Vault a = newVault("audited", VALID_PASSWORD);
+        create(a, "Gmail", "gmailPw1!", "", "", null);
+        String file = export(a, EXPORT_PASSWORD).getResponse().getContentAsString();
+        credentialRepository.deleteAllInBatch();
+        importFile(a, importBody(file, EXPORT_PASSWORD)).andExpect(status().isOk());
+
+        assertThat(auditLogRepository.findAll()).extracting(l -> l.getAction())
+                .contains(com.kavach.domain.AuditAction.VAULT_EXPORTED, com.kavach.domain.AuditAction.VAULT_IMPORTED);
+    }
+
+    @Test
+    void import_entriesWithTheWrongTypes_are400AndNothingIsImported() throws Exception {
+        Vault a = newVault("typed", VALID_PASSWORD);
+        String good = "{\"purpose\":\"Good\",\"password\":\"pw\"}";
+        String[] payloads = {
+                "{\"not\":\"an array\"}",
+                "[\"just a string\"]",
+                "[" + good + ",{\"purpose\":5,\"password\":\"pw\"}]",
+                "[" + good + ",{\"purpose\":\"X\",\"password\":\"pw\",\"favourite\":\"yes\"}]",
+                "[" + good + ",{\"purpose\":\"X\",\"password\":\"pw\",\"passwordChangedAt\":\"yesterday\"}]",
+                "[" + good + ",{\"purpose\":\"X\",\"password\":\"pw\",\"tags\":[\"a\"]}]"};
+        for (String payload : payloads) {
+            byte[] salt = new byte[16];
+            byte[] key = keyDerivationService.deriveKey(EXPORT_PASSWORD.toCharArray(), salt, 600_000);
+            byte[] blob = encryptionService.encrypt(payload.getBytes(StandardCharsets.UTF_8),
+                    encryptionService.bytesToKey(key));
+            String file = json(java.util.Map.of("version", 2, "kdf", "PBKDF2WithHmacSHA256", "iterations", 600_000,
+                    "salt", Base64.getEncoder().encodeToString(salt), "data", Base64.getEncoder().encodeToString(blob)));
+            importFile(a, importBody(file, EXPORT_PASSWORD)).andExpect(status().isBadRequest());
+        }
+        assertThat(credentialRepository.count()).isZero();
     }
 }

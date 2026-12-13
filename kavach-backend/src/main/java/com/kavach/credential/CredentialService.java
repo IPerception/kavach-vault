@@ -7,16 +7,11 @@ import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
 import com.kavach.domain.Credential;
 import com.kavach.domain.VaultUser;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 import com.kavach.dto.BreachCheckResult;
 import com.kavach.dto.CredentialHealthDto;
 import com.kavach.dto.CredentialSummaryDto;
-import com.kavach.dto.ExportResponse;
-import com.kavach.dto.ImportResult;
 import com.kavach.dto.request.CreateCredentialRequest;
 import com.kavach.dto.request.CreateNoteRequest;
-import com.kavach.dto.request.ImportRequest;
 import com.kavach.dto.request.UpdateCredentialRequest;
 import com.kavach.event.AuditEvent;
 import com.kavach.exception.CredentialNotFoundException;
@@ -31,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -40,7 +34,6 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,7 +49,6 @@ public class CredentialService {
     private final SessionKeyStore sessionKeyStore;
     private final CredentialMapper credentialMapper;
     private final ApplicationEventPublisher eventPublisher;
-    private final ObjectMapper objectMapper;
     private final HibpService hibpService;
     private final MasterKeyLock masterKeyLock;
     private final TransactionTemplate transactionTemplate;
@@ -67,7 +59,6 @@ public class CredentialService {
                              SessionKeyStore sessionKeyStore,
                              CredentialMapper credentialMapper,
                              ApplicationEventPublisher eventPublisher,
-                             ObjectMapper objectMapper,
                              HibpService hibpService,
                              MasterKeyLock masterKeyLock,
                              TransactionTemplate transactionTemplate) {
@@ -79,15 +70,26 @@ public class CredentialService {
         this.sessionKeyStore = sessionKeyStore;
         this.credentialMapper = credentialMapper;
         this.eventPublisher = eventPublisher;
-        this.objectMapper = objectMapper;
         this.hibpService = hibpService;
     }
 
     public CredentialSummaryDto create(CreateCredentialRequest request, String username) {
-        return withMasterKeyStable(() -> transactionTemplate.execute(status -> createRow(request, username)));
+        return withMasterKeyStable(() -> transactionTemplate.execute(
+                status -> createRow(request, username, false, null)));
     }
 
-    private CredentialSummaryDto createRow(CreateCredentialRequest request, String username) {
+    /**
+     * Creates a credential from an export file, keeping its favourite flag and password age.
+     * A missing or future date means "now".
+     */
+    CredentialSummaryDto createImported(CreateCredentialRequest request, boolean favourite,
+                                        LocalDateTime passwordChangedAt, String username) {
+        return withMasterKeyStable(() -> transactionTemplate.execute(
+                status -> createRow(request, username, favourite, passwordChangedAt)));
+    }
+
+    private CredentialSummaryDto createRow(CreateCredentialRequest request, String username,
+                                           boolean favourite, LocalDateTime passwordChangedAt) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
 
@@ -104,12 +106,12 @@ public class CredentialService {
                 .notes(request.getNotes())
                 .tags(joinTags(request.getTags()))
                 .credentialType("PASSWORD")
-                .favourite(false)
+                .favourite(favourite)
                 .encryptedPassword(encryptedPassword)
                 .dekEncrypted(dekEncrypted)
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
-                .passwordChangedAt(LocalDateTime.now())
+                .passwordChangedAt(effectivePasswordAge(passwordChangedAt))
                 .build();
 
         try {
@@ -123,10 +125,19 @@ public class CredentialService {
     }
 
     public CredentialSummaryDto createNote(CreateNoteRequest request, String username) {
-        return withMasterKeyStable(() -> transactionTemplate.execute(status -> createNoteRow(request, username)));
+        return withMasterKeyStable(() -> transactionTemplate.execute(
+                status -> createNoteRow(request, username, false, null)));
     }
 
-    private CredentialSummaryDto createNoteRow(CreateNoteRequest request, String username) {
+    /** Note counterpart of {@link #createImported}. */
+    CredentialSummaryDto createImportedNote(CreateNoteRequest request, boolean favourite,
+                                            LocalDateTime passwordChangedAt, String username) {
+        return withMasterKeyStable(() -> transactionTemplate.execute(
+                status -> createNoteRow(request, username, favourite, passwordChangedAt)));
+    }
+
+    private CredentialSummaryDto createNoteRow(CreateNoteRequest request, String username,
+                                               boolean favourite, LocalDateTime passwordChangedAt) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
 
@@ -141,12 +152,12 @@ public class CredentialService {
                 .username("")
                 .tags(joinTags(request.getTags()))
                 .credentialType("NOTE")
-                .favourite(false)
+                .favourite(favourite)
                 .encryptedPassword(encryptedBody)
                 .dekEncrypted(dekEncrypted)
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
-                .passwordChangedAt(LocalDateTime.now())
+                .passwordChangedAt(effectivePasswordAge(passwordChangedAt))
                 .build();
 
         try {
@@ -222,106 +233,6 @@ public class CredentialService {
         Credential credential = findOwnedCredential(id, user);
         credentialRepository.delete(credential);
         eventPublisher.publishEvent(new AuditEvent(user, AuditAction.DELETE, null));
-    }
-
-    public ExportResponse exportVault(String username) {
-        VaultUser user = loadUser(username);
-        SecretKey masterKey = sessionKeyStore.getKey();
-        List<Credential> credentials = credentialRepository.findAllByUser(user);
-
-        List<Map<String, Object>> entries = new ArrayList<>();
-        for (Credential c : credentials) {
-            byte[] dek = encryptionService.decrypt(c.getDekEncrypted(), masterKey);
-            SecretKey dekKey = encryptionService.bytesToKey(dek);
-            byte[] pw = encryptionService.decrypt(c.getEncryptedPassword(), dekKey);
-            Arrays.fill(dek, (byte) 0);
-
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("purpose", c.getPurpose());
-            entry.put("username", c.getUsername());
-            entry.put("password", new String(pw, StandardCharsets.UTF_8));
-            entry.put("url", c.getUrl());
-            entry.put("notes", c.getNotes());
-            entry.put("tags", c.getTags());
-            entry.put("credentialType", c.getCredentialType());
-            entry.put("favourite", c.isFavourite());
-            Arrays.fill(pw, (byte) 0);
-            entries.add(entry);
-        }
-
-        try {
-            byte[] json = objectMapper.writeValueAsBytes(entries);
-            byte[] encrypted = encryptionService.encrypt(json, masterKey);
-            Arrays.fill(json, (byte) 0);
-            return ExportResponse.builder()
-                    .version(1)
-                    .data(Base64.getEncoder().encodeToString(encrypted))
-                    .build();
-        } catch (Exception e) {
-            throw new CryptoException("Export serialization failed", e);
-        }
-    }
-
-    public ImportResult importVault(ImportRequest request, String username) {
-        // Writes DEKs wrapped under the master key: hold the key stable (see MasterKeyLock).
-        return withMasterKeyStable(() -> importRows(request, username));
-    }
-
-    private ImportResult importRows(ImportRequest request, String username) {
-        if (request.getVersion() != 1) {
-            throw new IllegalArgumentException("Unsupported export version: " + request.getVersion());
-        }
-
-        SecretKey masterKey = sessionKeyStore.getKey();
-        byte[] encrypted;
-        try {
-            encrypted = Base64.getDecoder().decode(request.getData());
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid export file: data is not valid base64");
-        }
-
-        byte[] json;
-        try {
-            json = encryptionService.decrypt(encrypted, masterKey);
-        } catch (CryptoException e) {
-            throw new IllegalArgumentException("Could not decrypt export file. It may have been created with a different master password.");
-        }
-
-        List<Map<String, Object>> entries;
-        try {
-            entries = objectMapper.readValue(json, new TypeReference<>() {});
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid export file format");
-        } finally {
-            Arrays.fill(json, (byte) 0);
-        }
-
-        int imported = 0, skipped = 0;
-        for (Map<String, Object> entry : entries) {
-            try {
-                String purpose = (String) entry.get("purpose");
-                String entryUsername = entry.get("username") != null ? (String) entry.get("username") : "";
-                String password = (String) entry.get("password");
-                String url = entry.get("url") != null ? (String) entry.get("url") : "";
-                String notes = entry.get("notes") != null ? (String) entry.get("notes") : "";
-                String rawTags = entry.get("tags") != null ? (String) entry.get("tags") : null;
-                String type = entry.get("credentialType") != null ? (String) entry.get("credentialType") : "PASSWORD";
-                if (purpose == null || password == null) { skipped++; continue; }
-                List<String> tagList = rawTags != null && !rawTags.isBlank()
-                        ? Arrays.stream(rawTags.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList()
-                        : List.of();
-                if ("NOTE".equals(type)) {
-                    createNote(new CreateNoteRequest(purpose, password, tagList), username);
-                } else {
-                    create(new CreateCredentialRequest(purpose, entryUsername, password, url, notes, tagList), username);
-                }
-                imported++;
-            } catch (DuplicateCredentialException | DataIntegrityViolationException e) {
-                skipped++;
-            }
-        }
-
-        return ImportResult.builder().imported(imported).skipped(skipped).build();
     }
 
     public List<CredentialHealthDto> healthReport(String username) {
@@ -412,6 +323,12 @@ public class CredentialService {
         } finally {
             keyLock.unlock();
         }
+    }
+
+    /** A missing or future date (a damaged or hand-edited file) counts as "changed now". */
+    private static LocalDateTime effectivePasswordAge(LocalDateTime requested) {
+        LocalDateTime now = LocalDateTime.now();
+        return requested == null || requested.isAfter(now) ? now : requested;
     }
 
     private boolean passwordDiffers(Credential credential, byte[] newPassword, SecretKey masterKey) {

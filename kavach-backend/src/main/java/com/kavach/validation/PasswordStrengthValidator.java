@@ -20,7 +20,11 @@ public class PasswordStrengthValidator implements ConstraintValidator<StrongPass
         if (password == null || password.isEmpty()) {
             return true; // @NotBlank handles null/blank
         }
+        return isStrong(password);
+    }
 
+    /** The rule itself, also used for passwords held as char[] (no String needed). */
+    public static boolean isStrong(CharSequence password) {
         if (password.length() < MIN_LENGTH) {
             return false;
         }

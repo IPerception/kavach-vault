@@ -205,32 +205,56 @@ class CredentialControllerTest {
                 .andExpect(status().isUnauthorized());
     }
 
-    // --- GET /api/credentials/export ---
+    // --- POST /api/credentials/export ---
+
+    private static final String EXPORT_PASSWORD = "Exp0rt!Passw0rd";
 
     @Test
     void export_withoutJwt_returns401() throws Exception {
-        mockMvc.perform(get("/api/credentials/export"))
+        mockMvc.perform(post("/api/credentials/export").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"" + EXPORT_PASSWORD + "\",\"otp\":\"123456\"}"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void export_emptyVault_returnsVersionOneAndNonNullData() throws Exception {
+    void export_getIsNoLongerAnEndpoint() throws Exception {
         mockMvc.perform(get("/api/credentials/export").cookie(jwtCookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.version").value(1))
-                .andExpect(jsonPath("$.data").isString());
+                .andExpect(status().is4xxClientError());
     }
 
     @Test
-    void export_singleCredential_returnsEncryptedBlob() throws Exception {
-        mockMvc.perform(post("/api/credentials")
-                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
-                .content(json(new CreateCredentialRequest("Gmail", "alice@gmail.com", "secret1!", "", "", null))));
+    void export_missingCode_returns400() throws Exception {
+        mockMvc.perform(post("/api/credentials/export").cookie(jwtCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"" + EXPORT_PASSWORD + "\"}"))
+                .andExpect(status().isBadRequest());
+    }
 
-        mockMvc.perform(get("/api/credentials/export").cookie(jwtCookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.version").value(1))
-                .andExpect(jsonPath("$.data").isString());
+    @Test
+    void export_missingOrBlankOrWeakPassword_returns400() throws Exception {
+        for (String body : new String[] {
+                "{\"otp\":\"123456\"}",
+                "{\"password\":\"\",\"otp\":\"123456\"}",
+                "{\"password\":\"            \",\"otp\":\"123456\"}",
+                "{\"password\":\"short1!A\",\"otp\":\"123456\"}",
+                "{\"password\":\"alllowercaseletters\",\"otp\":\"123456\"}"}) {
+            mockMvc.perform(post("/api/credentials/export").cookie(jwtCookie)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/credentials/export").cookie(jwtCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"alllowercaseletters\",\"otp\":\"123456\"}"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("at least 12 characters")));
+    }
+
+    @Test
+    void export_withoutAnAuthenticatorSetUp_isRefusedAndNothingIsExported() throws Exception {
+        mockMvc.perform(post("/api/credentials/export").cookie(jwtCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"" + EXPORT_PASSWORD + "\",\"otp\":\"123456\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     // --- POST /api/credentials/import ---
@@ -241,59 +265,6 @@ class CredentialControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":1,\"data\":\"abc\"}"))
                 .andExpect(status().isUnauthorized());
-    }
-
-    @Test
-    void import_roundTrip_restoresDeletedCredentials() throws Exception {
-        // create a credential
-        MvcResult createResult = mockMvc.perform(post("/api/credentials")
-                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
-                .content(json(new CreateCredentialRequest("Gmail", "alice@gmail.com", "Passw0rd!", "", "", null))))
-                .andReturn();
-        long id = extractIdFromLocation(createResult.getResponse().getHeader("Location"));
-
-        // export
-        MvcResult exportResult = mockMvc.perform(get("/api/credentials/export").cookie(jwtCookie))
-                .andExpect(status().isOk())
-                .andReturn();
-        String exportBody = exportResult.getResponse().getContentAsString();
-
-        // delete the credential
-        mockMvc.perform(delete("/api/credentials/" + id).cookie(jwtCookie))
-                .andExpect(status().isNoContent());
-
-        // import
-        mockMvc.perform(post("/api/credentials/import")
-                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
-                .content(exportBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.imported").value(1))
-                .andExpect(jsonPath("$.skipped").value(0));
-
-        // verify credential is back
-        mockMvc.perform(get("/api/credentials").cookie(jwtCookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].purpose").value("Gmail"));
-    }
-
-    @Test
-    void import_duplicateCredentials_skipsExisting() throws Exception {
-        mockMvc.perform(post("/api/credentials")
-                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
-                .content(json(new CreateCredentialRequest("Gmail", "alice@gmail.com", "Passw0rd!", "", "", null))));
-
-        MvcResult exportResult = mockMvc.perform(get("/api/credentials/export").cookie(jwtCookie))
-                .andReturn();
-        String exportBody = exportResult.getResponse().getContentAsString();
-
-        // import while Gmail still exists — should skip
-        mockMvc.perform(post("/api/credentials/import")
-                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
-                .content(exportBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.imported").value(0))
-                .andExpect(jsonPath("$.skipped").value(1));
     }
 
     @Test
@@ -310,6 +281,52 @@ class CredentialControllerTest {
                 .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":99,\"data\":\"abc\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void import_v1FileFromAnotherVault_saysWhereItOpens() throws Exception {
+        String data = java.util.Base64.getEncoder().encodeToString(new byte[60]);
+        mockMvc.perform(post("/api/credentials/import")
+                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":1,\"data\":\"" + data + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("only in the vault that made it")));
+    }
+
+    @Test
+    void import_malformedV2Files_return400AndImportNothing() throws Exception {
+        String salt = java.util.Base64.getEncoder().encodeToString(new byte[16]);
+        String data = java.util.Base64.getEncoder().encodeToString(new byte[60]);
+        String kdf = "PBKDF2WithHmacSHA256";
+        String pw = ",\"password\":\"" + EXPORT_PASSWORD + "\"}";
+        String[] bodies = {
+                "{\"version\":2}",
+                "{\"version\":2,\"kdf\":\"scrypt\",\"iterations\":600000,\"salt\":\"" + salt + "\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":1,\"salt\":\"" + salt + "\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":2000001,\"salt\":\"" + salt + "\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"salt\":\"" + salt + "\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"!!!\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"AAAA\",\"data\":\"" + data + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt + "\",\"data\":\"!!!\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt + "\",\"data\":\"AAAA\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt + "\"" + pw,
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt + "\",\"data\":\"" + data + "\"}",
+                "{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt + "\",\"data\":\"" + data + "\",\"password\":\"   \"}",
+                "{\"version\":\"two\"}",
+                "{\"version\":2,\"iterations\":\"lots\"}"};
+        for (String body : bodies) {
+            mockMvc.perform(post("/api/credentials/import")
+                    .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        // A well-formed file with the wrong password also fails, with the shared message.
+        mockMvc.perform(post("/api/credentials/import")
+                .cookie(jwtCookie).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":2,\"kdf\":\"" + kdf + "\",\"iterations\":600000,\"salt\":\"" + salt
+                        + "\",\"data\":\"" + data + "\"" + pw))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("password may be wrong, or the file may be damaged")));
+        org.assertj.core.api.Assertions.assertThat(credentialRepository.count()).isZero();
     }
 
     // --- GET /api/credentials/health ---
