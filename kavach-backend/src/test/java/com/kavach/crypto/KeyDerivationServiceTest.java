@@ -81,4 +81,24 @@ class KeyDerivationServiceTest {
         assertThatThrownBy(() -> kds.deriveKey("", salt))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void charArrayOverload_matchesTheStringVersionAtTheDefaultIterations() {
+        byte[] salt = kds.generateSalt();
+        assertThat(kds.deriveKey("samePassword".toCharArray(), salt, KeyDerivationService.ITERATIONS))
+                .isEqualTo(kds.deriveKey("samePassword", salt));
+    }
+
+    @Test
+    void charArrayOverload_differentIterationsGiveDifferentKeys() {
+        byte[] salt = kds.generateSalt();
+        assertThat(kds.deriveKey("samePassword".toCharArray(), salt, 600_001))
+                .isNotEqualTo(kds.deriveKey("samePassword".toCharArray(), salt, 600_000));
+    }
+
+    @Test
+    void charArrayOverload_rejectsEmptyPassword() {
+        assertThatThrownBy(() -> kds.deriveKey(new char[0], kds.generateSalt(), 600_000))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

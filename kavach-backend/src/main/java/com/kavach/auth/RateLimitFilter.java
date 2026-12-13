@@ -23,12 +23,12 @@ import java.util.regex.Pattern;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final String LOGIN_PATH = "/api/auth/login";
-    // Endpoints gated by a TOTP code: credential reveal and document open / download.
+    // Endpoints gated by a TOTP code: credential reveal, vault export and document open / download.
     // Restore is not here: it takes no code. The id segment is deliberately permissive: Spring
     // binds {id} from "+1", "0x1" and percent-encoded digits as well as plain digits, and a
     // stricter pattern here would let those requests skip the bucket.
     private static final Pattern OTP_PATH = Pattern.compile(
-            "^/api/(credentials/[^/]+/reveal|documents/[^/]+/(content|download))$");
+            "^/api/(credentials/([^/]+/reveal|export)|documents/[^/]+/(content|download))$");
     private static final Duration WINDOW = Duration.ofMinutes(15);
     private static final Duration OTP_WINDOW = Duration.ofMinutes(1);
     static final int DEFAULT_OTP_ATTEMPTS = 10;

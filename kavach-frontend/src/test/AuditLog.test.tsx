@@ -89,3 +89,19 @@ describe('AuditLog document actions', () => {
     expect(screen.getByText('Document')).toBeInTheDocument()
   })
 })
+
+describe('AuditLog vault export and import', () => {
+  it.each([
+    ['VAULT_EXPORTED', 'Vault exported'],
+    ['VAULT_IMPORTED', 'Vault imported'],
+  ])('labels %s as "%s"', async (action, label) => {
+    vi.mocked(getAuditLog).mockResolvedValue({
+      content: [{ id: 1, action, purpose: null, timestamp: '2026-11-01T10:00:00Z', ipAddress: null }],
+      totalElements: 1,
+      totalPages: 1,
+      number: 0,
+    })
+    renderLog()
+    expect(await screen.findByText(label)).toBeInTheDocument()
+  })
+})

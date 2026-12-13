@@ -6,7 +6,6 @@ import { useMutation } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { SmartphoneNfc, KeyRound, ChevronRight, Info, Download, Upload, FolderOpen, Clock } from 'lucide-react'
 import { changePassword, setupTotp, confirmTotp } from '../api/auth'
-import { exportVault } from '../api/credentials'
 import { getBackupDestination, setBackupDestination, clearBackupDestination, runBackupNow, type BackupSettings } from '../api/backup'
 import { isAxiosError } from 'axios'
 import { useKavachStore } from '../store/useKavachStore'
@@ -17,6 +16,7 @@ import { Input } from '../components/ui/Input'
 import { Button } from '../components/ui/Button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/Dialog'
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter'
+import { ExportDialog } from '../components/ExportDialog'
 import { ImportDialog } from '../components/ImportDialog'
 import { UpdateCheck } from '../components/UpdateCheck'
 import type { TotpSetupData } from '../api/types'
@@ -44,7 +44,7 @@ const schema = z
 
 type FormValues = z.infer<typeof schema>
 type TotpResetStep = 'idle' | 'scanning' | 'done'
-type ActiveModal = 'password' | 'totp' | 'import' | 'backup' | 'expiry' | null
+type ActiveModal = 'password' | 'totp' | 'export' | 'import' | 'backup' | 'expiry' | null
 
 const selectClasses =
   'h-9 rounded-control border border-border bg-input px-3 text-sm text-text focus:outline-hidden focus:ring-2 focus:ring-ring'
@@ -485,29 +485,6 @@ export function Settings() {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null)
   const closeModal = () => setActiveModal(null)
 
-  // --- export ---
-  const [exporting, setExporting] = useState(false)
-  const [exportError, setExportError] = useState<string | null>(null)
-
-  const handleExport = async () => {
-    setExporting(true)
-    setExportError(null)
-    try {
-      const payload = await exportVault()
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `kavach-export-${new Date().toISOString().slice(0, 10)}.json`
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch {
-      setExportError('Export failed. Please try again.')
-    } finally {
-      setExporting(false)
-    }
-  }
-
   // --- backup destination: fetched before the dialog opens ---
   const [backupInitial, setBackupInitial] = useState<BackupSettings>({ destination: '' })
 
@@ -552,7 +529,7 @@ export function Settings() {
       key: 'export' as const,
       icon: <Download className="h-5 w-5" />,
       title: 'Export vault',
-      description: 'Download an encrypted backup of all credentials',
+      description: 'Download an encrypted copy of your passwords and notes',
     },
     {
       key: 'import' as const,
@@ -585,8 +562,7 @@ export function Settings() {
             <li key={item.key}>
               <button
                 className="flex w-full items-center gap-4 px-6 py-5 transition-colors hover:bg-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
-                onClick={() => item.key === 'export' ? handleExport() : item.key === 'backup' ? openBackupModal() : setActiveModal(item.key)}
-                disabled={item.key === 'export' && exporting}
+                onClick={() => item.key === 'backup' ? openBackupModal() : setActiveModal(item.key)}
               >
                 <div className="flex h-9 w-9 items-center justify-center rounded-control bg-raised text-accent-text">
                   {item.icon}
@@ -603,10 +579,6 @@ export function Settings() {
       </Card>
 
       <UpdateCheck />
-
-      {exportError && (
-        <p className="mt-2 text-xs text-weak-text">{exportError}</p>
-      )}
 
       <SettingsDialog
         open={activeModal === 'password'}
@@ -627,6 +599,8 @@ export function Settings() {
       >
         <TotpResetBody onClose={closeModal} />
       </SettingsDialog>
+
+      <ExportDialog open={activeModal === 'export'} onOpenChange={(next) => { if (!next) closeModal() }} />
 
       <ImportDialog open={activeModal === 'import'} onOpenChange={(next) => { if (!next) closeModal() }} />
 

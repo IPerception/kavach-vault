@@ -155,6 +155,19 @@ replace or delete any profile's folder.
 For real separation, give each person their own login on the computer. Each login then has its
 own `~/.kavach` folder.
 
+### Moving items to another vault
+
+**Settings > Export vault** saves your passwords and notes in one encrypted file. You choose an
+export password for it and confirm with an authenticator code. To load it, open the other vault
+(another profile or computer), choose **Settings > Import vault** and enter the export password.
+Your master password is not needed for the file, and changing it later does not affect the file.
+
+- Documents are not included; backups cover those.
+- Items whose title already exists in the vault are skipped, not overwritten.
+- If you forget the export password, the file cannot be opened.
+- Files exported by 1.7.0 or earlier have no export password. They open only in the vault that
+  made them, until its master password changes.
+
 ### Backups
 
 Choose a folder in **Settings > Backup destination**. Kavach then backs up on every startup
@@ -206,8 +219,8 @@ If forgotten, vault data is unrecoverable.
 
 - Passwords are encrypted with AES-256-GCM using a per-credential key (DEK).
 - The master key lives in memory only and is zeroed on logout, lock, or shutdown.
-- Revealing a saved password, or opening or downloading a document, requires a TOTP code from
-  your authenticator app. Each code works once.
+- Revealing a saved password, opening or downloading a document, or exporting the vault requires
+  a TOTP code from your authenticator app. Each code works once.
 - Documents are encrypted with their own key, like passwords. The viewer renders them in
   memory; a decrypted copy reaches disk only when you choose **Download**.
 - The vault auto-locks after 10 minutes of inactivity.

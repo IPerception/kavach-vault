@@ -28,6 +28,7 @@ function renderSettings(vaultId?: string) {
 const DIALOGS = [
   { item: 'Change master password', title: 'Change master password' },
   { item: 'Authenticator app', title: 'Authenticator app' },
+  { item: 'Export vault', title: 'Export vault' },
   { item: 'Import vault', title: 'Import vault' },
   { item: 'Backup destination', title: 'Backup destination' },
   { item: 'Password expiry', title: 'Password expiry' },

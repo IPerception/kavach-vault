@@ -4,6 +4,7 @@ import { Upload } from 'lucide-react'
 import { importCsv, importVault } from '../api/credentials'
 import type { ImportResult, VaultExport } from '../api/types'
 import { Button } from './ui/Button'
+import { Input } from './ui/Input'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/Dialog'
 
 interface ImportDialogProps {
@@ -13,16 +14,25 @@ interface ImportDialogProps {
 
 type ImportError = { response?: { data?: { detail?: string } } }
 
-/** Import a Kavach export (.json) or a Chrome/LastPass/Bitwarden CSV; shows the result counts in place. */
+/**
+ * Import a Kavach export (.json) or a Chrome/LastPass/Bitwarden CSV; shows the result counts in place.
+ * A version 2 export asks for its export password first; after a wrong one the file stays
+ * chosen so the password can be retyped.
+ */
 export function ImportDialog({ open, onOpenChange }: ImportDialogProps) {
   const qc = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const [pendingFile, setPendingFile] = useState<VaultExport | null>(null)
+  const [password, setPassword] = useState('')
 
   const importMutation = useMutation({
-    mutationFn: (payload: VaultExport) => importVault(payload),
+    mutationFn: ({ payload, filePassword }: { payload: VaultExport; filePassword?: string }) =>
+      importVault(payload, filePassword),
     onSuccess: (result) => {
+      setPendingFile(null)
+      setPassword('')
       setImportResult(result)
       qc.invalidateQueries({ queryKey: ['credentials'] })
     },
@@ -47,6 +57,8 @@ export function ImportDialog({ open, onOpenChange }: ImportDialogProps) {
     if (!file) return
     setImportError(null)
     setImportResult(null)
+    setPendingFile(null)
+    setPassword('')
     if (file.name.toLowerCase().endsWith('.csv')) {
       csvImportMutation.mutate(file)
     } else {
@@ -54,7 +66,8 @@ export function ImportDialog({ open, onOpenChange }: ImportDialogProps) {
       reader.onload = (ev) => {
         try {
           const payload = JSON.parse(ev.target?.result as string) as VaultExport
-          importMutation.mutate(payload)
+          if (payload.version === 2) setPendingFile(payload)
+          else importMutation.mutate({ payload })
         } catch {
           setImportError('Could not read file. Make sure it is a valid Kavach export.')
         }
@@ -68,8 +81,26 @@ export function ImportDialog({ open, onOpenChange }: ImportDialogProps) {
     if (!next) {
       setImportResult(null)
       setImportError(null)
+      setPendingFile(null)
+      setPassword('')
     }
     onOpenChange(next)
+  }
+
+  const cancelPassword = () => {
+    setPendingFile(null)
+    setPassword('')
+    setImportError(null)
+  }
+
+  const submitPassword = () => {
+    if (!pendingFile) return
+    if (!password.trim()) {
+      setImportError('Enter the export password.')
+      return
+    }
+    setImportError(null)
+    importMutation.mutate({ payload: pendingFile, filePassword: password })
   }
 
   return (
@@ -103,6 +134,35 @@ export function ImportDialog({ open, onOpenChange }: ImportDialogProps) {
               <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>Done</Button>
             </div>
           </div>
+        ) : pendingFile ? (
+          <form
+            className="mt-5 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submitPassword()
+            }}
+          >
+            <Input
+              label="Export password"
+              id="import-password"
+              type="password"
+              mono
+              autoComplete="off"
+              autoFocus
+              hint="The password you chose when you exported this file."
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={importError ?? undefined}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" type="button" onClick={cancelPassword}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={importMutation.isPending}>
+                Import
+              </Button>
+            </div>
+          </form>
         ) : (
           <div className="mt-5 space-y-3">
             {importError && <p className="text-xs text-weak-text">{importError}</p>}

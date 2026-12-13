@@ -1,7 +1,5 @@
 package com.kavach.credential;
 
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.json.JsonMapper;
 import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
@@ -10,7 +8,6 @@ import com.kavach.domain.VaultUser;
 import com.kavach.dto.CredentialSummaryDto;
 import com.kavach.dto.request.CreateCredentialRequest;
 import com.kavach.dto.request.CreateNoteRequest;
-import com.kavach.dto.request.ImportRequest;
 import com.kavach.dto.request.UpdateCredentialRequest;
 import com.kavach.event.AuditEvent;
 import com.kavach.exception.CredentialNotFoundException;
@@ -60,7 +57,7 @@ class CredentialServiceTest {
     void setUp() {
         credentialService = new CredentialService(
                 credentialRepository, userRepository, encryptionService,
-                sessionKeyStore, credentialMapper, eventPublisher, JsonMapper.builder().build(), hibpService,
+                sessionKeyStore, credentialMapper, eventPublisher, hibpService,
                 new com.kavach.crypto.MasterKeyLock(), com.kavach.TestTransactions.noop());
         testUser = VaultUser.builder()
                 .id(1L).username("alice").email("alice@example.com")
@@ -422,137 +419,54 @@ class CredentialServiceTest {
         assertThat(event.action()).isEqualTo(AuditAction.DELETE);
     }
 
-    // --- exportVault ---
+    // --- createImported ---
 
     @Test
-    void exportVault_emptyVault_returnsVersionOneWithEmptyArray() {
+    void createImported_keepsFavouriteAndPasswordAge() {
+        stubCreate();
+        LocalDateTime changed = LocalDateTime.now().minusYears(2);
+
+        credentialService.createImported(
+                new CreateCredentialRequest("Gmail", "alice", "pw", "", "", null), true, changed, "alice");
+
+        verify(credentialRepository).save(argThat(c ->
+                c.isFavourite() && changed.equals(c.getPasswordChangedAt())));
+    }
+
+    @Test
+    void createImported_missingOrFutureDate_meansNow() {
+        stubCreate();
+
+        credentialService.createImported(
+                new CreateCredentialRequest("A", "u", "pw", "", "", null), false, null, "alice");
+        credentialService.createImported(
+                new CreateCredentialRequest("B", "u", "pw", "", "", null), false,
+                LocalDateTime.now().plusYears(5), "alice");
+
+        LocalDateTime limit = LocalDateTime.now().plusMinutes(1);
+        verify(credentialRepository, times(2)).save(argThat(c ->
+                c.getPasswordChangedAt() != null && c.getPasswordChangedAt().isBefore(limit)));
+    }
+
+    @Test
+    void createImportedNote_keepsFavouriteAndPasswordAge() {
+        stubCreate();
+        LocalDateTime changed = LocalDateTime.now().minusDays(40);
+
+        credentialService.createImportedNote(new CreateNoteRequest("Wifi", "body", null), true, changed, "alice");
+
+        verify(credentialRepository).save(argThat(c ->
+                "NOTE".equals(c.getCredentialType()) && c.isFavourite() && changed.equals(c.getPasswordChangedAt())));
+    }
+
+    private void stubCreate() {
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
         when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        when(credentialRepository.findAllByUser(testUser)).thenReturn(List.of());
-        when(encryptionService.encrypt(any(), any())).thenReturn(new byte[60]);
-
-        var result = credentialService.exportVault("alice");
-
-        assertThat(result.getVersion()).isEqualTo(1);
-        assertThat(result.getData()).isNotNull();
-    }
-
-    @Test
-    void exportVault_singleCredential_includesPurposeInExportedJson() throws Exception {
-        Credential cred = buildCredential(1L, "Gmail");
-        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
-        when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        when(credentialRepository.findAllByUser(testUser)).thenReturn(List.of(cred));
-        when(encryptionService.decrypt(any(), any()))
-                .thenReturn(new byte[32])
-                .thenReturn("secret".getBytes(StandardCharsets.UTF_8));
-        when(encryptionService.bytesToKey(any())).thenReturn(masterKey);
-        // Capture the JSON bytes passed to encrypt so we can assert on them
-        when(encryptionService.encrypt(any(), any())).thenAnswer(inv -> {
-            byte[] json = inv.getArgument(0);
-            // store it in a field via closure — parse here to verify
-            String jsonStr = new String(json, StandardCharsets.UTF_8);
-            assertThat(jsonStr).contains("Gmail").contains("secret");
-            return new byte[60];
-        });
-
-        credentialService.exportVault("alice");
-    }
-
-    // --- importVault ---
-
-    @Test
-    void importVault_unsupportedVersion_throwsIllegalArgumentException() {
-        ImportRequest request = new ImportRequest();
-        // version defaults to 0 — unsupported
-        assertThatThrownBy(() -> credentialService.importVault(request, "alice"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Unsupported export version");
-    }
-
-    @Test
-    void importVault_invalidBase64Data_throwsIllegalArgumentException() throws Exception {
-        ImportRequest request = buildImportRequest(1, "not-valid-base64!!!");
-
-        when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        // base64 decode fails before decrypt or loadUser are ever called
-
-        assertThatThrownBy(() -> credentialService.importVault(request, "alice"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("valid base64");
-    }
-
-    @Test
-    void importVault_validPayload_importsCredentials() throws Exception {
-        String json = "[{\"purpose\":\"Gmail\",\"username\":\"alice\",\"password\":\"pw\",\"url\":\"\",\"notes\":\"\"}]";
-        byte[] jsonBytes = json.getBytes(StandardCharsets.UTF_8);
-        byte[] fakeEncrypted = new byte[60];
-        String base64Data = Base64.getEncoder().encodeToString(fakeEncrypted);
-        ImportRequest request = buildImportRequest(1, base64Data);
-
-        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
-        when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        when(encryptionService.decrypt(any(), any())).thenReturn(jsonBytes);
-        // stubs for the internal create() call
         when(encryptionService.generateDek()).thenReturn(new byte[32]);
         when(encryptionService.encrypt(any(), any())).thenReturn(new byte[60]);
         when(credentialRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(credentialMapper.toSummaryDto(any())).thenReturn(
-                CredentialSummaryDto.builder().id(1L).purpose("Gmail").username("alice").build());
-
-        var result = credentialService.importVault(request, "alice");
-
-        assertThat(result.getImported()).isEqualTo(1);
-        assertThat(result.getSkipped()).isZero();
-    }
-
-    @Test
-    void importVault_validPayload_setsPasswordChangedAtOnImportedCredential() throws Exception {
-        String json = "[{\"purpose\":\"Gmail\",\"username\":\"alice\",\"password\":\"pw\"}]";
-        ImportRequest request = buildImportRequest(1, Base64.getEncoder().encodeToString(new byte[60]));
-
-        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
-        when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        when(encryptionService.decrypt(any(), any())).thenReturn(json.getBytes(StandardCharsets.UTF_8));
-        when(encryptionService.generateDek()).thenReturn(new byte[32]);
-        when(encryptionService.encrypt(any(), any())).thenReturn(new byte[60]);
-        when(credentialRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(credentialMapper.toSummaryDto(any())).thenReturn(
-                CredentialSummaryDto.builder().id(1L).purpose("Gmail").build());
-
-        credentialService.importVault(request, "alice");
-
-        verify(credentialRepository).save(argThat(c -> c.getPasswordChangedAt() != null));
-    }
-
-    @Test
-    void importVault_duplicateCredential_skipsAndCounts() throws Exception {
-        String json = "[{\"purpose\":\"Gmail\",\"username\":\"alice\",\"password\":\"pw\",\"url\":\"\",\"notes\":\"\"}]";
-        byte[] jsonBytes = json.getBytes(StandardCharsets.UTF_8);
-        ImportRequest request = buildImportRequest(1, Base64.getEncoder().encodeToString(new byte[60]));
-
-        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
-        when(sessionKeyStore.getKey()).thenReturn(masterKey);
-        when(encryptionService.decrypt(any(), any())).thenReturn(jsonBytes);
-        when(encryptionService.generateDek()).thenReturn(new byte[32]);
-        when(encryptionService.encrypt(any(), any())).thenReturn(new byte[60]);
-        when(credentialRepository.save(any())).thenThrow(DataIntegrityViolationException.class);
-
-        var result = credentialService.importVault(request, "alice");
-
-        assertThat(result.getImported()).isZero();
-        assertThat(result.getSkipped()).isEqualTo(1);
-    }
-
-    private ImportRequest buildImportRequest(int version, String data) throws Exception {
-        ImportRequest req = new ImportRequest();
-        java.lang.reflect.Field versionField = ImportRequest.class.getDeclaredField("version");
-        java.lang.reflect.Field dataField = ImportRequest.class.getDeclaredField("data");
-        versionField.setAccessible(true);
-        dataField.setAccessible(true);
-        versionField.set(req, version);
-        dataField.set(req, data);
-        return req;
+                CredentialSummaryDto.builder().id(1L).purpose("X").username("u").build());
     }
 
     // --- healthReport ---

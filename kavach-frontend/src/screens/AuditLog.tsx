@@ -16,15 +16,19 @@ const ACTION_BADGE: Record<string, BadgeVariant> = {
   DOCUMENT_DOWNLOADED: 'default',
   DOCUMENT_DELETED: 'danger',
   DOCUMENT_RESTORED: 'warning',
+  VAULT_EXPORTED: 'warning',
+  VAULT_IMPORTED: 'success',
 }
 
-// Document actions are long; the rest are shown as the backend names them.
+// Document and vault actions are long; the rest are shown as the backend names them.
 const ACTION_LABEL: Record<string, string> = {
   DOCUMENT_UPLOADED: 'Doc uploaded',
   DOCUMENT_VIEWED: 'Doc viewed',
   DOCUMENT_DOWNLOADED: 'Doc downloaded',
   DOCUMENT_DELETED: 'Doc deleted',
   DOCUMENT_RESTORED: 'Doc restored',
+  VAULT_EXPORTED: 'Vault exported',
+  VAULT_IMPORTED: 'Vault imported',
 }
 
 export function AuditLog() {

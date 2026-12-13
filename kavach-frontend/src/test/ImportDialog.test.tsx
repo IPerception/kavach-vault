@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -44,13 +45,13 @@ describe('ImportDialog', () => {
   it('sends a .json file to importVault', async () => {
     vi.mocked(importVault).mockResolvedValue({ imported: 2, skipped: 0 })
     renderDialog()
-    const payload = { credentials: [] }
+    const payload = { version: 1, data: 'abc' }
     const file = new File([JSON.stringify(payload)], 'export.json', { type: 'application/json' })
 
     await userEvent.upload(screen.getByLabelText('Import file'), file)
 
     expect(await screen.findByText(/Import complete: 2 added\./)).toBeInTheDocument()
-    expect(importVault).toHaveBeenCalledWith(payload)
+    expect(importVault).toHaveBeenCalledWith(payload, undefined)
     expect(importCsv).not.toHaveBeenCalled()
   })
 
@@ -74,5 +75,87 @@ describe('ImportDialog', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Done' }))
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  describe('version 2 files', () => {
+    const v2 = { version: 2, kdf: 'PBKDF2WithHmacSHA256', iterations: 600000, salt: 'c2FsdA==', data: 'ZGF0YQ==' }
+    const damaged = {
+      response: { data: { detail: 'Could not open this file. The export password may be wrong, or the file may be damaged.' } },
+    }
+
+    async function chooseV2() {
+      await userEvent.upload(
+        screen.getByLabelText('Import file'),
+        new File([JSON.stringify(v2)], 'export.json', { type: 'application/json' }),
+      )
+      return screen.findByLabelText('Export password')
+    }
+
+    it('asks for the export password before importing', async () => {
+      vi.mocked(importVault).mockResolvedValue({ imported: 4, skipped: 0 })
+      renderDialog()
+
+      const field = await chooseV2()
+      expect(importVault).not.toHaveBeenCalled()
+      await userEvent.type(field, 'Exp0rt!Passw0rd')
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+      expect(await screen.findByText(/Import complete: 4 added\./)).toBeInTheDocument()
+      expect(importVault).toHaveBeenCalledWith(v2, 'Exp0rt!Passw0rd')
+    })
+
+    it('keeps the file after a wrong password so the password can be retyped', async () => {
+      vi.mocked(importVault).mockRejectedValueOnce(damaged).mockResolvedValueOnce({ imported: 1, skipped: 0 })
+      renderDialog()
+
+      await userEvent.type(await chooseV2(), 'wrong')
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+      expect(await screen.findByText(/password may be wrong, or the file may be damaged/)).toBeInTheDocument()
+      const field = screen.getByLabelText('Export password')
+      await userEvent.clear(field)
+      await userEvent.type(field, 'Exp0rt!Passw0rd')
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+      expect(await screen.findByText(/Import complete: 1 added\./)).toBeInTheDocument()
+      expect(importVault).toHaveBeenNthCalledWith(2, v2, 'Exp0rt!Passw0rd')
+    })
+
+    it('does not send an empty password', async () => {
+      renderDialog()
+      await chooseV2()
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }))
+      expect(await screen.findByText('Enter the export password.')).toBeInTheDocument()
+      expect(importVault).not.toHaveBeenCalled()
+    })
+
+    it('Cancel forgets the file and the password', async () => {
+      renderDialog()
+      await userEvent.type(await chooseV2(), 'secret')
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.queryByLabelText('Export password')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Choose file/ })).toBeInTheDocument()
+    })
+
+    it('forgets the password when the dialog is closed', async () => {
+      function Harness() {
+        const [open, setOpen] = useState(true)
+        return (
+          <QueryClientProvider client={new QueryClient()}>
+            <button onClick={() => setOpen(true)}>reopen</button>
+            <ImportDialog open={open} onOpenChange={setOpen} />
+          </QueryClientProvider>
+        )
+      }
+      render(<Harness />)
+      await userEvent.type(await chooseV2(), 'secret')
+      await userEvent.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      await userEvent.click(screen.getByText('reopen'))
+
+      expect(await screen.findByRole('button', { name: /Choose file/ })).toBeInTheDocument()
+      expect(screen.queryByLabelText('Export password')).not.toBeInTheDocument()
+    })
   })
 })

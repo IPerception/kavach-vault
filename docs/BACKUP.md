@@ -1,5 +1,10 @@
 # Kavach - Backup and Restore
 
+A backup is the full copy of one vault, documents included. **Export vault** in Settings is
+different: one file with passwords and notes only, locked with its own password, that imports
+into any Kavach vault. Use backups to recover a vault, and an export to move items to another
+vault or profile. See "Export files" in [ENCRYPTION.md](ENCRYPTION.md).
+
 ## What a backup is
 
 With a backup destination set (Settings > Backup destination), Kavach backs up on every

@@ -456,7 +456,22 @@ docs/ARCHITECTURE.md s11, docs/BACKUP.md.
   screen, profile in the status bar, `document.title` "Kavach - <name>"; expiry-reminder
   localStorage settings keyed by vaultId; Settings shows the effective backup
   folder; lock-screen hint for a second person. README "What profiles protect" lists what is
-  not encrypted (Planned item 8).
+  not encrypted (Planned "Encrypt item titles...").
+
+### Unreleased (next release)
+
+**Exports with their own password** -- an export opens in any Kavach vault. Before, it was
+encrypted under the vault's own master key (password + per-vault salt), so it opened only in
+the vault that made it, until the next master-password change. Design:
+`docs/notes/portable-export-plan.md`; docs/ENCRYPTION.md "Export files".
+
+- **Format version 2** -- PBKDF2 key from the export password, salt and iterations in the file.
+  Version 1 files still import into the vault that made them. `VaultExportService`.
+- **`POST /api/credentials/export` needs a TOTP code** (replaced the GET): the exporter picks
+  the password, so without a code an unlocked vault could be read in full.
+- **Documents are not included** (owner decision); the dialog points to backups.
+- Favourites and password age survive an import. Audit: `VAULT_EXPORTED`, `VAULT_IMPORTED`.
+- Release notes: exports made by 1.7.0 or earlier do not gain an export password; export again.
 
 ## Planned Features (in priority order)
 

@@ -69,6 +69,20 @@ class RateLimitFilterTest {
     }
 
     @Test
+    void vaultExportSharesTheCodeBucket() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(objectMapper, 1000);
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(post(filter, "/api/credentials/export", "1.1.1.1")).isEqualTo(200);
+        }
+        for (int i = 0; i < 5; i++) {
+            assertThat(post(filter, "/api/credentials/1/reveal", "1.1.1.1")).isEqualTo(200);
+        }
+        assertThat(post(filter, "/api/credentials/export", "1.1.1.1")).isEqualTo(429);
+        assertThat(post(filter, "/api/credentials/export", "2.2.2.2")).isEqualTo(200);
+    }
+
+    @Test
     void codeBucketMessageNamesTheCodeNotTheLogin() throws Exception {
         RateLimitFilter filter = new RateLimitFilter(objectMapper, 1000, 1);
         post(filter, "/api/documents/9/content", "1.1.1.1");

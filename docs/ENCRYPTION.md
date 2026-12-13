@@ -241,6 +241,7 @@ SessionKeyStore.clear() is called on every exit path:
 | Document file         | documents/<id>.kvdoc | AES-256-GCM ciphertext (own DEK) |
 | Document title        | document table    | AES-256-GCM ciphertext (document DEK) |
 | Document DEK          | document table    | Wrapped by the master key     |
+| Export file           | Where you save it | AES-256-GCM ciphertext (key from the export password) |
 | Document mime type, size | document table | Plain (the size is visible from the file length anyway) |
 
 ## Documents
@@ -266,3 +267,35 @@ Document DEK + IV3 -> AES-256-GCM -> the title (document.title_encrypted)
   the size limit), and the browser holds decrypted bytes only as an in-memory Blob.
 - Backups contain the wrapped DEKs and the encrypted titles, so a backup restores only
   with the master password (and TOTP secret) that were current when it was made.
+
+## Export files
+
+An export holds the vault's passwords and notes (not documents) under a password chosen at
+export time, so it opens in any Kavach vault and master password changes do not affect it:
+
+```
+Export Password + Salt -> PBKDF2WithHmacSHA256 (600k iterations) -> Export Key
+Export Key + IV -> AES-256-GCM -> the entries, as JSON
+```
+
+```json
+{ "version": 2, "kdf": "PBKDF2WithHmacSHA256", "iterations": 600000,
+  "salt": "<base64, 16 random bytes>", "data": "<base64 of IV | ciphertext | tag>" }
+```
+
+- **Exporting needs an authenticator code.** Whoever exports chooses the password, so without
+  a code anyone at an unlocked vault could export everything and read it, getting round the
+  code each reveal needs. The code is checked before anything is decrypted.
+- The export password follows the master password's strength rule, because a stolen file can be
+  attacked offline. It is never stored and cannot be recovered.
+- Nothing about the contents (titles, count) is outside `data`. Changing the salt or the
+  iteration count gives a different key, so the GCM tag check fails and the header needs no
+  separate authentication.
+- Import accepts 600,000 to 2,000,000 iterations only: no weakening, and a crafted file cannot
+  tie up the CPU. A wrong password and a damaged file give the same message.
+- The whole file is checked before any row is written. Imported items get new DEKs wrapped by
+  the importing vault's master key. Items whose title already exists are skipped. Favourites
+  and password age are kept.
+- Version 1 files (Kavach 1.7.0 and earlier) were encrypted directly under the vault's master
+  key. They still import, but only into the vault that made them and only until its master
+  password changes.

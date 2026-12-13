@@ -7,6 +7,7 @@ import com.kavach.dto.ExportResponse;
 import com.kavach.dto.ImportResult;
 import com.kavach.dto.request.CreateCredentialRequest;
 import com.kavach.dto.request.CreateNoteRequest;
+import com.kavach.dto.request.ExportRequest;
 import com.kavach.dto.request.ImportRequest;
 import com.kavach.dto.request.UpdateCredentialRequest;
 import jakarta.validation.Valid;
@@ -26,10 +27,13 @@ public class CredentialController {
 
     private final CredentialService credentialService;
     private final CsvImportService csvImportService;
+    private final VaultExportService vaultExportService;
 
-    public CredentialController(CredentialService credentialService, CsvImportService csvImportService) {
+    public CredentialController(CredentialService credentialService, CsvImportService csvImportService,
+                                VaultExportService vaultExportService) {
         this.credentialService = credentialService;
         this.csvImportService = csvImportService;
+        this.vaultExportService = vaultExportService;
     }
 
     @PostMapping
@@ -70,17 +74,18 @@ public class CredentialController {
         return ResponseEntity.ok(credentialService.checkBreaches(username));
     }
 
-    @GetMapping("/export")
+    @PostMapping("/export")
     public ResponseEntity<ExportResponse> export(
+            @Valid @RequestBody ExportRequest request,
             @AuthenticationPrincipal String username) {
-        return ResponseEntity.ok(credentialService.exportVault(username));
+        return ResponseEntity.ok(vaultExportService.export(request, username));
     }
 
     @PostMapping("/import")
     public ResponseEntity<ImportResult> importVault(
             @RequestBody ImportRequest request,
             @AuthenticationPrincipal String username) {
-        return ResponseEntity.ok(credentialService.importVault(request, username));
+        return ResponseEntity.ok(vaultExportService.importVault(request, username));
     }
 
     @PostMapping(value = "/import-csv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

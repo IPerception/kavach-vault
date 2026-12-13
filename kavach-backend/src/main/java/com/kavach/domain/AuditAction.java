@@ -18,6 +18,10 @@ public enum AuditAction {
     LOGIN_FAILED,
     PASSWORD_CHANGED,
 
+    // Vault export / import (not tied to a credential)
+    VAULT_EXPORTED,
+    VAULT_IMPORTED,
+
     // Document events (not tied to a credential)
     DOCUMENT_UPLOADED,
     DOCUMENT_VIEWED,

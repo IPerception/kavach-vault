@@ -35,11 +35,15 @@ export const revealPassword = (id: number, code: string) =>
 export const getHealthReport = () =>
   client.get<CredentialHealth[]>('/credentials/health').then((r) => r.data)
 
-export const exportVault = () =>
-  client.get<VaultExport>('/credentials/export').then((r) => r.data)
+/** Needs an authenticator code; the file opens in any vault with this password. */
+export const exportVault = (password: string, code: string) =>
+  client.post<VaultExport>('/credentials/export', { password, otp: code }).then((r) => r.data)
 
-export const importVault = (payload: VaultExport) =>
-  client.post<ImportResult>('/credentials/import', payload).then((r) => r.data)
+/** Version 2 files need the export password; version 1 files are sent as they are. */
+export const importVault = (payload: VaultExport, password?: string) =>
+  client
+    .post<ImportResult>('/credentials/import', password ? { ...payload, password } : payload)
+    .then((r) => r.data)
 
 export const importCsv = (file: File) => {
   const form = new FormData()

@@ -55,8 +55,12 @@ export interface CredentialHealth {
   passwordChangedAt?: string | null
 }
 
+/** An export file. Version 2 carries its own key setup; version 1 (older Kavach) is just version + data. */
 export interface VaultExport {
   version: number
+  kdf?: string
+  iterations?: number
+  salt?: string
   data: string
 }
 
