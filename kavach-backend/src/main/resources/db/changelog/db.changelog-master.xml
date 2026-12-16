@@ -25,5 +25,6 @@
     <include file="db/changelog/008-add-favourite.xml"/>
     <include file="db/changelog/009-add-password-changed-at.xml"/>
     <include file="db/changelog/010-add-documents.xml"/>
+    <include file="db/changelog/011-encrypt-item-details.xml"/>
 
 </databaseChangeLog>

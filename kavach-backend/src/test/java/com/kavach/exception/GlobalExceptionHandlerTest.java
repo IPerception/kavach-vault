@@ -44,6 +44,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void vaultUpgradeFailure_returns503WithTheFixedMessageAndNeverTheCause() {
+        ProblemDetail problem = new GlobalExceptionHandler().handleVaultUpgrade(
+                new VaultUpgradeException(new IllegalStateException("secret cause text")));
+
+        assertThat(problem.getStatus()).isEqualTo(503);
+        assertThat(problem.getTitle()).isEqualTo("Service Unavailable");
+        assertThat(problem.getDetail()).isEqualTo("Kavach could not finish encrypting this vault's item names. "
+                + "Nothing was changed. Try again; details are in logs/kavach.log.");
+    }
+
+    @Test
     void codeAlreadyUsed_returns401WithCode() {
         ProblemDetail problem = new GlobalExceptionHandler().handleCodeAlreadyUsed(new CodeAlreadyUsedException());
 

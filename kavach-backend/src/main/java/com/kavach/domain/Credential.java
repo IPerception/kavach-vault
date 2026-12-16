@@ -21,22 +21,27 @@ import java.time.LocalDateTime;
 /**
  * One stored credential (e.g. "Gmail", "GitHub SSH key").
  *
- * No plaintext password is ever stored. The two binary blobs each embed their own IV:
+ * No plaintext password or item text is ever stored. The binary blobs each embed their own IV:
  *
  *   encryptedPassword: [IV(12 bytes) | ciphertext | GCM tag(16 bytes)]
  *                       AES-256-GCM(plaintext, DEK)
+ *   detailsEncrypted:  [IV(12 bytes) | ciphertext | GCM tag(16 bytes)]
+ *                       AES-256-GCM(title, username, url, notes and tags as JSON, DEK)
  *   dekEncrypted:      [IV(12 bytes) | ciphertext | GCM tag(16 bytes)]
  *                       AES-256-GCM(DEK, masterKey)
  *
- * The UNIQUE constraint on (user_id, purpose) prevents duplicate entries for
- * the same purpose. Violation is caught as a 409 Conflict at the API layer.
+ * detailsEncrypted is null only for a row not yet converted from the pre-encryption layout
+ * (its text then waits in credential_plain, see CredentialPlain). The UNIQUE constraint on
+ * (user_id, title_mac) prevents duplicate titles without storing them: titleMac is
+ * HMAC-SHA256(per-vault title key, exact title). Violation is caught as a 409 Conflict at the
+ * API layer.
  */
 @Entity
 @Table(
         name = "credential",
         uniqueConstraints = @UniqueConstraint(
-                name = "uq_credential_user_purpose",
-                columnNames = {"user_id", "purpose"}
+                name = "uq_credential_user_title_mac",
+                columnNames = {"user_id", "title_mac"}
         )
 )
 @Getter
@@ -54,26 +59,17 @@ public class Credential {
     @JoinColumn(name = "user_id", nullable = false)
     private VaultUser user;
 
-    @Column(nullable = false)
-    private String purpose;
-
-    @Column(nullable = false)
-    private String username;
-
     @Column(name = "encrypted_password", nullable = false)
     private byte[] encryptedPassword;
 
     @Column(name = "dek_encrypted", nullable = false)
     private byte[] dekEncrypted;
 
-    @Column
-    private String url;
+    @Column(name = "details_encrypted")
+    private byte[] detailsEncrypted;
 
-    @Column(columnDefinition = "TEXT")
-    private String notes;
-
-    @Column(columnDefinition = "TEXT")
-    private String tags;
+    @Column(name = "title_mac")
+    private byte[] titleMac;
 
     @Column(name = "credential_type", nullable = false)
     private String credentialType;

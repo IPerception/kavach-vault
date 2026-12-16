@@ -107,6 +107,13 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(VaultUpgradeException.class)
+    public ProblemDetail handleVaultUpgrade(VaultUpgradeException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+        problem.setTitle("Service Unavailable");
+        return problem;
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());

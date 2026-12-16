@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!--
+        Item text (title, username, url, notes, tags) moves out of plain columns into one
+        encrypted blob per item (credential.details_encrypted, under the item's own DEK).
+
+        The old plain values are first copied into credential_plain, a HOLDING table: this
+        changeset cannot encrypt (no key exists at startup). The first unlock after the upgrade
+        (ItemTextConversion) encrypts every held row, checks it, then deletes the held copy.
+        A row whose key cannot be opened stays held and keeps showing its plain text.
+
+        title_mac is HMAC-SHA256(per-vault title key, exact title): it keeps "one item per
+        title" enforceable without storing the title. NULL until the row is converted (SQLite
+        treats NULLs as distinct in a unique index). vault_user.title_key_encrypted is that title
+        key wrapped by the master key. plaintext_scrubbed records that the database file has been
+        rewritten since the plain text was removed; existing vaults start at 0 (not yet).
+
+        All of this runs in one transaction: a failure part-way rolls back, including the dropped
+        columns. The unique index on (user_id, purpose) has to go before the column can be dropped.
+        There is deliberately no rollback section: once the columns are dropped the old layout
+        cannot be rebuilt from here. Going back means restoring a backup made before the upgrade.
+    -->
+    <changeSet id="014-encrypt-item-details" author="kavach">
+        <sql>
+            CREATE TABLE credential_plain (
+                credential_id INTEGER PRIMARY KEY REFERENCES credential(id) ON DELETE CASCADE,
+                purpose       TEXT NOT NULL,
+                username      TEXT NOT NULL,
+                url           TEXT,
+                notes         TEXT,
+                tags          TEXT
+            )
+        </sql>
+        <sql>
+            INSERT INTO credential_plain (credential_id, purpose, username, url, notes, tags)
+                SELECT id, purpose, username, url, notes, tags FROM credential
+        </sql>
+        <sql>DROP INDEX uq_credential_user_purpose</sql>
+        <sql>ALTER TABLE credential DROP COLUMN purpose</sql>
+        <sql>ALTER TABLE credential DROP COLUMN username</sql>
+        <sql>ALTER TABLE credential DROP COLUMN url</sql>
+        <sql>ALTER TABLE credential DROP COLUMN notes</sql>
+        <sql>ALTER TABLE credential DROP COLUMN tags</sql>
+        <sql>ALTER TABLE credential ADD COLUMN details_encrypted BLOB</sql>
+        <sql>ALTER TABLE credential ADD COLUMN title_mac BLOB</sql>
+        <sql>CREATE UNIQUE INDEX uq_credential_user_title_mac ON credential (user_id, title_mac)</sql>
+        <sql>ALTER TABLE vault_user ADD COLUMN title_key_encrypted BLOB</sql>
+        <sql>ALTER TABLE vault_user ADD COLUMN plaintext_scrubbed INTEGER NOT NULL DEFAULT 0</sql>
+    </changeSet>
+
+</databaseChangeLog>

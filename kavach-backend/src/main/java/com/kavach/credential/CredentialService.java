@@ -17,8 +17,11 @@ import com.kavach.event.AuditEvent;
 import com.kavach.exception.CredentialNotFoundException;
 import com.kavach.exception.DuplicateCredentialException;
 import com.kavach.mapper.CredentialMapper;
+import com.kavach.repository.CredentialPlainRepository;
 import com.kavach.repository.CredentialRepository;
 import com.kavach.repository.VaultUserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -36,14 +39,18 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.Lock;
-import java.util.stream.Collectors;
 
 @Service
 public class CredentialService {
 
+    private static final Logger log = LoggerFactory.getLogger(CredentialService.class);
+
     private final CredentialRepository credentialRepository;
+    private final CredentialPlainRepository credentialPlainRepository;
+    private final ItemDetailsCipher itemDetailsCipher;
     private final VaultUserRepository userRepository;
     private final EncryptionService encryptionService;
     private final SessionKeyStore sessionKeyStore;
@@ -54,6 +61,8 @@ public class CredentialService {
     private final TransactionTemplate transactionTemplate;
 
     public CredentialService(CredentialRepository credentialRepository,
+                             CredentialPlainRepository credentialPlainRepository,
+                             ItemDetailsCipher itemDetailsCipher,
                              VaultUserRepository userRepository,
                              EncryptionService encryptionService,
                              SessionKeyStore sessionKeyStore,
@@ -65,6 +74,8 @@ public class CredentialService {
         this.masterKeyLock = masterKeyLock;
         this.transactionTemplate = transactionTemplate;
         this.credentialRepository = credentialRepository;
+        this.credentialPlainRepository = credentialPlainRepository;
+        this.itemDetailsCipher = itemDetailsCipher;
         this.userRepository = userRepository;
         this.encryptionService = encryptionService;
         this.sessionKeyStore = sessionKeyStore;
@@ -90,38 +101,10 @@ public class CredentialService {
 
     private CredentialSummaryDto createRow(CreateCredentialRequest request, String username,
                                            boolean favourite, LocalDateTime passwordChangedAt) {
-        VaultUser user = loadUser(username);
-        SecretKey masterKey = sessionKeyStore.getKey();
-
-        byte[] dek = encryptionService.generateDek();
-        SecretKey dekKey = encryptionService.bytesToKey(dek);
-        byte[] encryptedPassword = encryptionService.encrypt(request.getPassword().getBytes(), dekKey);
-        byte[] dekEncrypted = encryptionService.encrypt(dek, masterKey);
-
-        Credential credential = Credential.builder()
-                .user(user)
-                .purpose(request.getPurpose())
-                .username(request.getUsername() != null ? request.getUsername() : "")
-                .url(request.getUrl())
-                .notes(request.getNotes())
-                .tags(joinTags(request.getTags()))
-                .credentialType("PASSWORD")
-                .favourite(favourite)
-                .encryptedPassword(encryptedPassword)
-                .dekEncrypted(dekEncrypted)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
-                .passwordChangedAt(effectivePasswordAge(passwordChangedAt))
-                .build();
-
-        try {
-            credential = credentialRepository.save(credential);
-        } catch (DataIntegrityViolationException e) {
-            throw new DuplicateCredentialException(request.getPurpose());
-        }
-
-        eventPublisher.publishEvent(new AuditEvent(user, AuditAction.CREATE, null));
-        return credentialMapper.toSummaryDto(credential);
+        ItemDetails details = new ItemDetails(request.getPurpose(),
+                request.getUsername() != null ? request.getUsername() : "",
+                request.getUrl(), request.getNotes(), ItemDetails.cleanTags(request.getTags()));
+        return saveNew(username, details, "PASSWORD", request.getPassword(), favourite, passwordChangedAt);
     }
 
     public CredentialSummaryDto createNote(CreateNoteRequest request, String username) {
@@ -138,53 +121,87 @@ public class CredentialService {
 
     private CredentialSummaryDto createNoteRow(CreateNoteRequest request, String username,
                                                boolean favourite, LocalDateTime passwordChangedAt) {
+        ItemDetails details = new ItemDetails(request.getTitle(), "", null, null,
+                ItemDetails.cleanTags(request.getTags()));
+        return saveNew(username, details, "NOTE", request.getBody(), favourite, passwordChangedAt);
+    }
+
+    /**
+     * Inserts one item: the secret (password or note body) and the item text are each sealed
+     * under a fresh DEK, which is wrapped by the master key. The title MAC keeps titles unique
+     * (passwords and notes share one title space, as they always have).
+     */
+    private CredentialSummaryDto saveNew(String username, ItemDetails details, String type, String secret,
+                                         boolean favourite, LocalDateTime passwordChangedAt) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
 
         byte[] dek = encryptionService.generateDek();
-        SecretKey dekKey = encryptionService.bytesToKey(dek);
-        byte[] encryptedBody = encryptionService.encrypt(request.getBody().getBytes(), dekKey);
-        byte[] dekEncrypted = encryptionService.encrypt(dek, masterKey);
-
-        Credential credential = Credential.builder()
-                .user(user)
-                .purpose(request.getTitle())
-                .username("")
-                .tags(joinTags(request.getTags()))
-                .credentialType("NOTE")
-                .favourite(favourite)
-                .encryptedPassword(encryptedBody)
-                .dekEncrypted(dekEncrypted)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
-                .passwordChangedAt(effectivePasswordAge(passwordChangedAt))
-                .build();
-
+        byte[] secretBytes = secret.getBytes();
+        byte[] titleKey = null;
         try {
-            credential = credentialRepository.save(credential);
-        } catch (DataIntegrityViolationException e) {
-            throw new DuplicateCredentialException(request.getTitle());
-        }
+            SecretKey dekKey = encryptionService.bytesToKey(dek);
+            byte[] encryptedSecret = encryptionService.encrypt(secretBytes, dekKey);
+            byte[] detailsEncrypted = itemDetailsCipher.seal(details, dekKey);
+            byte[] dekEncrypted = encryptionService.encrypt(dek, masterKey);
 
-        eventPublisher.publishEvent(new AuditEvent(user, AuditAction.CREATE, null));
-        return credentialMapper.toSummaryDto(credential);
+            boolean hadTitleKey = user.getTitleKeyEncrypted() != null;
+            titleKey = itemDetailsCipher.titleKey(user, masterKey);
+            if (!hadTitleKey) {
+                userRepository.save(user);
+            }
+
+            Credential credential = Credential.builder()
+                    .user(user)
+                    .detailsEncrypted(detailsEncrypted)
+                    .titleMac(itemDetailsCipher.titleMac(titleKey, details.title()))
+                    .credentialType(type)
+                    .favourite(favourite)
+                    .encryptedPassword(encryptedSecret)
+                    .dekEncrypted(dekEncrypted)
+                    .createdAt(LocalDateTime.now())
+                    .updatedAt(LocalDateTime.now())
+                    .passwordChangedAt(effectivePasswordAge(passwordChangedAt))
+                    .build();
+
+            try {
+                credential = credentialRepository.save(credential);
+            } catch (DataIntegrityViolationException e) {
+                throw new DuplicateCredentialException(details.title());
+            }
+
+            eventPublisher.publishEvent(new AuditEvent(user, AuditAction.CREATE, null));
+            return credentialMapper.toSummaryDto(credential, details);
+        } finally {
+            Arrays.fill(dek, (byte) 0);
+            Arrays.fill(secretBytes, (byte) 0);
+            if (titleKey != null) Arrays.fill(titleKey, (byte) 0);
+        }
     }
 
-    @Transactional
     public CredentialSummaryDto toggleFavourite(Long id, String username) {
-        VaultUser user = loadUser(username);
-        Credential credential = findOwnedCredential(id, user);
-        credential.setFavourite(!credential.isFavourite());
-        // Deliberately leaves updatedAt alone: it drives password-age warnings (expiry
-        // banner, "need attention"), and starring is not a change to the credential.
-        credential = credentialRepository.save(credential);
-        return credentialMapper.toSummaryDto(credential);
+        // The DTO carries the item text, so the master key is needed: hold it stable.
+        return withMasterKeyStable(() -> transactionTemplate.execute(status -> {
+            VaultUser user = loadUser(username);
+            Credential credential = findOwnedCredential(id, user);
+            credential.setFavourite(!credential.isFavourite());
+            // Deliberately leaves updatedAt alone: it drives password-age warnings (expiry
+            // banner, "need attention"), and starring is not a change to the credential.
+            credential = credentialRepository.save(credential);
+            return toSummary(credential, sessionKeyStore.getKey());
+        }));
     }
 
     public List<CredentialSummaryDto> list(String username) {
-        VaultUser user = loadUser(username);
-        List<Credential> credentials = credentialRepository.findAllByUser(user);
-        return credentialMapper.toSummaryDtoList(credentials);
+        // Key fetch and decryption under the read lock, so a master password change cannot
+        // swap the key halfway through the list (see MasterKeyLock). No transaction is open.
+        return withMasterKeyStable(() -> {
+            VaultUser user = loadUser(username);
+            SecretKey masterKey = sessionKeyStore.getKey();
+            return credentialRepository.findAllByUser(user).stream()
+                    .map(credential -> toSummary(credential, masterKey))
+                    .toList();
+        });
     }
 
     public CredentialSummaryDto update(Long id, UpdateCredentialRequest request, String username) {
@@ -194,37 +211,52 @@ public class CredentialService {
     private CredentialSummaryDto updateRow(Long id, UpdateCredentialRequest request, String username) {
         VaultUser user = loadUser(username);
         Credential credential = findOwnedCredential(id, user);
+        SecretKey masterKey = sessionKeyStore.getKey();
 
-        credential.setUsername(request.getUsername() != null ? request.getUsername() : "");
-        credential.setUrl(request.getUrl());
-        credential.setNotes(request.getNotes());
-        credential.setTags(joinTags(request.getTags()));
-
-        LocalDateTime now = LocalDateTime.now();
-        if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            SecretKey masterKey = sessionKeyStore.getKey();
-            byte[] newPassword = request.getPassword().getBytes();
-            try {
-                // Re-typing the current password must not reset its age.
-                if (passwordDiffers(credential, newPassword, masterKey)) {
-                    credential.setPasswordChangedAt(now);
-                }
-                byte[] dek = encryptionService.generateDek();
-                SecretKey dekKey = encryptionService.bytesToKey(dek);
-                byte[] encryptedPassword = encryptionService.encrypt(newPassword, dekKey);
-                byte[] dekEncrypted = encryptionService.encrypt(dek, masterKey);
-                credential.setEncryptedPassword(encryptedPassword);
-                credential.setDekEncrypted(dekEncrypted);
-            } finally {
-                Arrays.fill(newPassword, (byte) 0);
-            }
+        if (credential.getDetailsEncrypted() == null) {
+            // Still waiting in credential_plain (its key never opened): nothing to edit safely.
+            throw new CryptoException("Item " + id + " cannot be decrypted");
         }
 
-        credential.setUpdatedAt(now);
+        LocalDateTime now = LocalDateTime.now();
+        byte[] oldDek = encryptionService.decrypt(credential.getDekEncrypted(), masterKey);
+        byte[] newDek = null;
+        try {
+            SecretKey oldDekKey = encryptionService.bytesToKey(oldDek);
+            // The title cannot be changed (it is part of the unique key), so it is carried over.
+            ItemDetails old = itemDetailsCipher.open(credential.getDetailsEncrypted(), oldDekKey);
+            ItemDetails updated = new ItemDetails(old.title(),
+                    request.getUsername() != null ? request.getUsername() : "",
+                    request.getUrl(), request.getNotes(), ItemDetails.cleanTags(request.getTags()));
 
-        credential = credentialRepository.save(credential);
-        eventPublisher.publishEvent(new AuditEvent(user, AuditAction.UPDATE, null));
-        return credentialMapper.toSummaryDto(credential);
+            // The text is sealed under whichever DEK the row ends up with.
+            SecretKey sealKey = oldDekKey;
+            if (request.getPassword() != null && !request.getPassword().isBlank()) {
+                byte[] newPassword = request.getPassword().getBytes();
+                try {
+                    // Re-typing the current password must not reset its age.
+                    if (passwordDiffers(credential, newPassword, oldDekKey)) {
+                        credential.setPasswordChangedAt(now);
+                    }
+                    newDek = encryptionService.generateDek();
+                    SecretKey newDekKey = encryptionService.bytesToKey(newDek);
+                    credential.setEncryptedPassword(encryptionService.encrypt(newPassword, newDekKey));
+                    credential.setDekEncrypted(encryptionService.encrypt(newDek, masterKey));
+                    sealKey = newDekKey;
+                } finally {
+                    Arrays.fill(newPassword, (byte) 0);
+                }
+            }
+            credential.setDetailsEncrypted(itemDetailsCipher.seal(updated, sealKey));
+            credential.setUpdatedAt(now);
+
+            credential = credentialRepository.save(credential);
+            eventPublisher.publishEvent(new AuditEvent(user, AuditAction.UPDATE, null));
+            return credentialMapper.toSummaryDto(credential, updated);
+        } finally {
+            Arrays.fill(oldDek, (byte) 0);
+            if (newDek != null) Arrays.fill(newDek, (byte) 0);
+        }
     }
 
     @Transactional
@@ -236,6 +268,11 @@ public class CredentialService {
     }
 
     public List<CredentialHealthDto> healthReport(String username) {
+        // Read lock around the key fetch and every decryption (see MasterKeyLock).
+        return withMasterKeyStable(() -> buildHealthReport(username));
+    }
+
+    private List<CredentialHealthDto> buildHealthReport(String username) {
         VaultUser user = loadUser(username);
         SecretKey masterKey = sessionKeyStore.getKey();
         List<Credential> credentials = credentialRepository.findAllByUser(user).stream()
@@ -245,12 +282,14 @@ public class CredentialService {
         // Decrypt each password and compute a SHA-256 hash for duplicate detection.
         // Hashes are never sent to the client -- only the duplicate flag is.
         Map<Long, byte[]> decrypted = new HashMap<>();
+        Map<Long, String> titles = new HashMap<>();
         Map<String, List<Long>> hashGroups = new HashMap<>();
 
         for (Credential c : credentials) {
             byte[] dek = encryptionService.decrypt(c.getDekEncrypted(), masterKey);
             SecretKey dekKey = encryptionService.bytesToKey(dek);
             byte[] pw = encryptionService.decrypt(c.getEncryptedPassword(), dekKey);
+            titles.put(c.getId(), detailsUnderDek(c, dekKey).title());
             Arrays.fill(dek, (byte) 0);
 
             String hash = sha256Hex(pw);
@@ -271,7 +310,7 @@ public class CredentialService {
 
             report.add(CredentialHealthDto.builder()
                     .id(c.getId())
-                    .purpose(c.getPurpose())
+                    .purpose(titles.get(c.getId()))
                     .strengthScore(score)
                     .strengthLabel(strengthLabel(score))
                     .duplicate(duplicateIds.contains(c.getId()))
@@ -294,6 +333,7 @@ public class CredentialService {
             byte[] dek = encryptionService.decrypt(c.getDekEncrypted(), masterKey);
             SecretKey dekKey = encryptionService.bytesToKey(dek);
             byte[] pw = encryptionService.decrypt(c.getEncryptedPassword(), dekKey);
+            String title = detailsUnderDek(c, dekKey).title();
             Arrays.fill(dek, (byte) 0);
 
             int count = hibpService.countBreaches(pw);
@@ -301,7 +341,7 @@ public class CredentialService {
 
             results.add(BreachCheckResult.builder()
                     .id(c.getId())
-                    .purpose(c.getPurpose())
+                    .purpose(title)
                     .breached(count > 0)
                     .count(count)
                     .build());
@@ -310,10 +350,10 @@ public class CredentialService {
     }
 
     /**
-     * Runs a create / update with the master-key read lock held from before the key is fetched
-     * until the transaction has committed, so a concurrent master password change cannot
-     * leave a DEK wrapped under the old key. The lock is taken BEFORE the transaction opens
-     * (see MasterKeyLock).
+     * Runs an action with the master-key read lock held from before the key is fetched
+     * until the transaction has committed (or the reading is done), so a concurrent master
+     * password change cannot leave a DEK wrapped under the old key or swap the key under a
+     * decryption. The lock is taken BEFORE the transaction opens (see MasterKeyLock).
      */
     private <T> T withMasterKeyStable(java.util.function.Supplier<T> action) {
         Lock keyLock = masterKeyLock.readLock();
@@ -331,18 +371,59 @@ public class CredentialService {
         return requested == null || requested.isAfter(now) ? now : requested;
     }
 
-    private boolean passwordDiffers(Credential credential, byte[] newPassword, SecretKey masterKey) {
-        byte[] dek = null;
+    private boolean passwordDiffers(Credential credential, byte[] newPassword, SecretKey dekKey) {
         byte[] current = null;
         try {
-            dek = encryptionService.decrypt(credential.getDekEncrypted(), masterKey);
-            SecretKey dekKey = encryptionService.bytesToKey(dek);
             current = encryptionService.decrypt(credential.getEncryptedPassword(), dekKey);
             return !MessageDigest.isEqual(current, newPassword);
         } finally {
-            if (dek != null) Arrays.fill(dek, (byte) 0);
             if (current != null) Arrays.fill(current, (byte) 0);
         }
+    }
+
+    private CredentialSummaryDto toSummary(Credential credential, SecretKey masterKey) {
+        return credentialMapper.toSummaryDto(credential, detailsUnderMaster(credential, masterKey));
+    }
+
+    /** The item text, unwrapping the DEK first. Never throws for an item that cannot be opened. */
+    private ItemDetails detailsUnderMaster(Credential credential, SecretKey masterKey) {
+        if (credential.getDetailsEncrypted() == null) {
+            return heldDetails(credential).orElseGet(ItemDetails::unreadable);
+        }
+        byte[] dek = null;
+        try {
+            dek = encryptionService.decrypt(credential.getDekEncrypted(), masterKey);
+            return itemDetailsCipher.open(credential.getDetailsEncrypted(), encryptionService.bytesToKey(dek));
+        } catch (CryptoException | IllegalArgumentException e) {
+            // Never log the text or key material, only the id.
+            log.warn("Item {} cannot be decrypted; listing it as unreadable", credential.getId());
+            return ItemDetails.unreadable();
+        } finally {
+            if (dek != null) Arrays.fill(dek, (byte) 0);
+        }
+    }
+
+    /** Like {@link #detailsUnderMaster} for a caller that has already unwrapped the DEK. */
+    private ItemDetails detailsUnderDek(Credential credential, SecretKey dekKey) {
+        if (credential.getDetailsEncrypted() == null) {
+            return heldDetails(credential).orElseGet(ItemDetails::unreadable);
+        }
+        try {
+            return itemDetailsCipher.open(credential.getDetailsEncrypted(), dekKey);
+        } catch (CryptoException | IllegalArgumentException e) {
+            log.warn("Item {} cannot be decrypted; listing it as unreadable", credential.getId());
+            return ItemDetails.unreadable();
+        }
+    }
+
+    /**
+     * The text of an item that is still waiting in credential_plain, if any: an item whose key
+     * never opened, so ItemTextConversion left it plain (see CredentialPlain).
+     */
+    Optional<ItemDetails> heldDetails(Credential credential) {
+        return credentialPlainRepository.findById(credential.getId())
+                .map(p -> new ItemDetails(p.getPurpose(), p.getUsername(), p.getUrl(), p.getNotes(),
+                        ItemDetails.parseTags(p.getTags())));
     }
 
     private int scorePassword(byte[] pw) {
@@ -393,10 +474,5 @@ public class CredentialService {
             throw new CredentialNotFoundException(id);
         }
         return credential;
-    }
-
-    private String joinTags(List<String> tags) {
-        if (tags == null || tags.isEmpty()) return null;
-        return tags.stream().map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.joining(","));
     }
 }

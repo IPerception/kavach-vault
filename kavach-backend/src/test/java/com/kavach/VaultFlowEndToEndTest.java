@@ -30,6 +30,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -42,6 +43,7 @@ import static com.kavach.TestConstants.VALID_NEW_PASSWORD;
 import static com.kavach.TestConstants.VALID_PASSWORD;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -129,6 +131,17 @@ class VaultFlowEndToEndTest {
         mockMvc.perform(get("/api/credentials").cookie(cookie))
                 .andExpect(status().isUnauthorized());
 
+        // The item text and the title MAC survived the re-wrap: the list still decrypts, and a
+        // second "Gmail" is still refused by the unique index (the title key was re-wrapped,
+        // not replaced).
+        mockMvc.perform(get("/api/credentials").cookie(newSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].purpose").value("Gmail"))
+                .andExpect(jsonPath("$[0].username").value("a@gmail.com"));
+        mockMvc.perform(post("/api/credentials").cookie(newSession).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new CreateCredentialRequest("Gmail", "other", "pw", "", "", null))))
+                .andExpect(status().isConflict());
+
         // Next time step: the setup code is spent, so a fresh one is needed.
         long later = START_SECONDS + 30;
         clockAt(later);
@@ -143,6 +156,63 @@ class VaultFlowEndToEndTest {
                 .contentType(MediaType.APPLICATION_JSON).content(json(new RevealRequest(fresh))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("CODE_ALREADY_USED"));
+    }
+
+    @Test
+    void items_createListUpdateFavouriteAndDuplicates_overHttp() throws Exception {
+        mockMvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new RegisterRequest("itemer", "itemer@example.com", VALID_PASSWORD))))
+                .andExpect(status().isCreated());
+        assertThat(userRepository.findByUsername("itemer").orElseThrow().isPlaintextScrubbed()).isTrue();
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(json(new LoginRequest("itemer", VALID_PASSWORD))))
+                .andExpect(status().isOk());
+        Cookie cookie = new Cookie(JwtService.COOKIE_NAME,
+                jwtService.generateToken("itemer", sessionKeyStore.getSessionId()));
+        Vault v = new Vault(cookie, null);
+
+        long id = create(v, "Gmail", "gmailPw1!", "https://mail.google.com", "work", List.of("mail"));
+        // Same title in another case, or with a trailing space, is another item; the exact one is not.
+        create(v, "gmail", "pw", "", "", null);
+        create(v, "Gmail ", "pw", "", "", null);
+        mockMvc.perform(post("/api/credentials").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new CreateCredentialRequest("Gmail", "x", "pw", "", "", null))))
+                .andExpect(status().isConflict());
+        // Notes and passwords share one title space.
+        mockMvc.perform(post("/api/credentials/notes").cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                .content(json(new CreateNoteRequest("Gmail", "body", null))))
+                .andExpect(status().isConflict());
+
+        // What is stored is a blob and a MAC, never the text.
+        Credential stored = credentialRepository.findById(id).orElseThrow();
+        assertThat(stored.getDetailsEncrypted()).isNotNull();
+        assertThat(stored.getTitleMac()).hasSize(32);
+        assertThat(new String(stored.getDetailsEncrypted(), StandardCharsets.ISO_8859_1))
+                .doesNotContain("Gmail").doesNotContain("mail.google.com");
+
+        // Update with a password change re-seals the text under the new DEK: it still lists.
+        mockMvc.perform(put("/api/credentials/" + id).cookie(cookie).contentType(MediaType.APPLICATION_JSON)
+                .content(json(java.util.Map.of("username", "new-user", "password", "newGmailPw1!",
+                        "url", "https://x.test", "notes", "n2", "tags", List.of("a", "b")))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.purpose").value("Gmail"))
+                .andExpect(jsonPath("$.username").value("new-user"));
+        mockMvc.perform(put("/api/credentials/" + id + "/favourite").cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favourite").value(true))
+                .andExpect(jsonPath("$.purpose").value("Gmail"));
+        JsonNode item = byTitle(list(v), "Gmail");
+        assertThat(item.get("username").asString()).isEqualTo("new-user");
+        assertThat(item.get("url").asString()).isEqualTo("https://x.test");
+        assertThat(item.get("notes").asString()).isEqualTo("n2");
+        assertThat(tags(item)).containsExactly("a", "b");
+        mockMvc.perform(get("/api/credentials/health").cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id==" + id + ")].purpose").value("Gmail"));
+
+        // Deleting frees the title.
+        mockMvc.perform(delete("/api/credentials/" + id).cookie(cookie)).andExpect(status().isNoContent());
+        create(v, "Gmail", "pw", "", "", null);
     }
 
     // --- export with its own password ---
@@ -236,8 +306,7 @@ class VaultFlowEndToEndTest {
         mockMvc.perform(put("/api/credentials/" + gmail + "/favourite").cookie(a.cookie()))
                 .andExpect(status().isOk());
         LocalDateTime old = LocalDateTime.now().minusYears(2).withNano(0);
-        Credential stored = credentialRepository.findAll().stream()
-                .filter(c -> c.getPurpose().equals("Gmail")).findFirst().orElseThrow();
+        Credential stored = credentialRepository.findById(gmail).orElseThrow();
         stored.setPasswordChangedAt(old);
         credentialRepository.save(stored);
 
@@ -263,21 +332,41 @@ class VaultFlowEndToEndTest {
                 .andExpect(jsonPath("$.imported").value(2))
                 .andExpect(jsonPath("$.skipped").value(0));
 
-        List<Credential> imported = credentialRepository.findAll();
-        assertThat(imported).hasSize(2);
-        Credential mail = imported.stream().filter(c -> c.getPurpose().equals("Gmail")).findFirst().orElseThrow();
-        Credential note = imported.stream().filter(c -> c.getPurpose().equals("Wifi code")).findFirst().orElseThrow();
-        assertThat(mail.isFavourite()).isTrue();
-        assertThat(mail.getPasswordChangedAt()).isEqualTo(old);
-        assertThat(mail.getTags()).isEqualTo("mail,work");
-        assertThat(mail.getUrl()).isEqualTo("https://mail.google.com");
-        assertThat(mail.getNotes()).isEqualTo("work account");
-        assertThat(mail.getUsername()).isEqualTo("user-Gmail");
-        assertThat(note.getCredentialType()).isEqualTo("NOTE");
-        assertThat(note.isFavourite()).isFalse();
-        assertThat(note.getTags()).isEqualTo("home");
-        assertThat(reveal(b, mail.getId())).isEqualTo("gmailPw1!");
-        assertThat(reveal(b, note.getId())).isEqualTo("the-secret-note-body");
+        // The text is read back through the API (decrypted), the rest from the rows.
+        JsonNode items = list(b);
+        assertThat(items).hasSize(2);
+        JsonNode mail = byTitle(items, "Gmail");
+        JsonNode note = byTitle(items, "Wifi code");
+        assertThat(mail.get("favourite").asBoolean()).isTrue();
+        assertThat(credentialRepository.findById(mail.get("id").asLong()).orElseThrow().getPasswordChangedAt())
+                .isEqualTo(old);
+        assertThat(tags(mail)).containsExactly("mail", "work");
+        assertThat(mail.get("url").asString()).isEqualTo("https://mail.google.com");
+        assertThat(mail.get("notes").asString()).isEqualTo("work account");
+        assertThat(mail.get("username").asString()).isEqualTo("user-Gmail");
+        assertThat(note.get("credentialType").asString()).isEqualTo("NOTE");
+        assertThat(note.get("favourite").asBoolean()).isFalse();
+        assertThat(tags(note)).containsExactly("home");
+        assertThat(reveal(b, mail.get("id").asLong())).isEqualTo("gmailPw1!");
+        assertThat(reveal(b, note.get("id").asLong())).isEqualTo("the-secret-note-body");
+    }
+
+    private JsonNode list(Vault v) throws Exception {
+        return objectMapper.readTree(mockMvc.perform(get("/api/credentials").cookie(v.cookie()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    private JsonNode byTitle(JsonNode items, String title) {
+        for (JsonNode item : items) {
+            if (title.equals(item.get("purpose").asString())) return item;
+        }
+        throw new AssertionError("No item titled " + title);
+    }
+
+    private List<String> tags(JsonNode item) {
+        List<String> tags = new java.util.ArrayList<>();
+        item.get("tags").forEach(t -> tags.add(t.asString()));
+        return tags;
     }
 
     @Test
