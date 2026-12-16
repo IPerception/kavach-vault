@@ -52,6 +52,11 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         response.setHeader("X-Frame-Options", "DENY");
         response.setHeader("X-Content-Type-Options", "nosniff");
+        // Nothing Kavach serves may be written to the browser's disk cache: API responses carry
+        // item titles, usernames and URLs, and the cache sits in the user's profile folder in
+        // plain text. Set for every path (not only /api/**) so an encoded path cannot slip past
+        // a prefix check; the cost is only that localhost re-sends the static bundle.
+        response.setHeader("Cache-Control", "no-store");
         String nonce = newNonce();
         request.setAttribute(NONCE_ATTRIBUTE, nonce);
         response.setHeader("Content-Security-Policy", contentSecurityPolicy(nonce));

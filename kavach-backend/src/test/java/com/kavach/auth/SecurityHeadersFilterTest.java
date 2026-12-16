@@ -52,6 +52,16 @@ class SecurityHeadersFilterTest {
     }
 
     @Test
+    void responsesAreNeverStoredInTheBrowserCache() throws Exception {
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        for (String path : new String[] {"/api/credentials", "/%61pi/credentials", "/assets/index.js"}) {
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            new SecurityHeadersFilter().doFilter(new MockHttpServletRequest("GET", path), res, new MockFilterChain());
+            assertThat(res.getHeader("Cache-Control")).as(path).isEqualTo("no-store");
+        }
+    }
+
+    @Test
     void cspKeepsEverythingElseSameOrigin() {
         assertThat(cspDirectives()).contains("default-src 'self'");
     }

@@ -251,7 +251,7 @@ SMTP credentials and port config live in `app_config` (encrypted with master key
 - Secrets (`byte[]`/`char[]`) must be zeroed after use — verify `SessionKeyStore.clear()` is called on every exit path (logout, lock, shutdown hook).
 - TOTP validation uses the samstevens library via `TotpService.isValidCode()` — never compare TOTP codes with `String.equals()`.
 - Every value encrypted directly under the master key must be re-wrapped in `AuthService.changePassword`, in one `@Transactional` unit: credential DEKs, document DEKs, `vault_user.totp_secret_encrypted`. A feature that adds another such value must re-wrap it there and extend the real-crypto test. The method holds the `MasterKeyLock` write lock (taken before the transaction); uploads, renames and credential create/update hold the read lock.
-- Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; img-src 'self' blob:; object-src 'none'; connect-src 'self' https://api.github.com`
+- Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (every response: the browser's disk cache would otherwise keep item lists in plain text), `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; img-src 'self' blob:; object-src 'none'; connect-src 'self' https://api.github.com`
   (the GitHub entry is for the update check only; never add `unsafe-eval`/`unsafe-inline`/
   `wasm-unsafe-eval`). `img-src blob:` is for the document image viewer and `object-src 'none'`
   blocks plugins; the pdf.js worker is a same-origin file under `/pdfjs/` (copied by
@@ -490,27 +490,44 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Code signing for Kavach.exe -- required before sharing the download
+### 1. Encrypt item titles, usernames, URLs and notes -- in progress
+`credential.purpose`, `username`, `url`, `notes` and `tags` are plain columns in `kavach.db`
+(passwords and secure-note bodies are encrypted), so anyone who can copy the file can see which
+accounts exist. Found 2026-12-07 while discussing profiles on a shared Windows login; README
+"What profiles protect" documents it. Needs a design first: search, sorting and the unique
+purpose constraint (409) rely on plain text; existing rows can only be migrated after unlock,
+when the key is available; new values under the master key must be re-wrapped in
+`changePassword`; backups made before the change keep the plain text.
+Design approved 2026-12-15: `docs/notes/item-encryption-plan.md`. One blob per item under its
+DEK, duplicate titles via a keyed HMAC, conversion on first unlock, then VACUUM + checkpoint.
+Owner decisions: old backups are left to rotate out (not deleted); the upgrade is one-way
+(v1.8.0 fails safely on a converted vault); items whose DEK is already broken stay plain;
+type, favourite, dates and item count stay plain. Three PRs: Cache-Control no-store (alone),
+encryption + conversion, then scrub / backup gate / lock-screen message / docs; release only
+after the third.
+
+### 2. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
 as a step in `release.yml` after jpackage. Options: Azure Artifact Signing (~$9.99/month,
 individuals in US/Canada, publisher = own name) or SignPath Foundation (free for OSS,
-publisher "SignPath Foundation", approval not guaranteed). Deferred while the owner is the
-only user; owner has not yet said whether they are in the US/Canada.
+publisher "SignPath Foundation", approval not guaranteed). Deferred (owner, 2026-12-15): Kavach
+is for the owner's household only, so nobody downloads it through a browser. Revisit before
+sharing it more widely; whether the owner is in the US/Canada is still open.
 
-### 2. OWASP Dependency-Check in CI
+### 3. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 3. Possibly dead email-OTP code
+### 4. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 4. Browser Extension
+### 5. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -529,30 +546,22 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 5. macOS Build
+### 6. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 6. Linux Build
+### 7. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 
-### 7. Playwright UI tests
+### 8. Playwright UI tests
 Owner interest (2026-12-04), not yet scheduled. The README screenshot harness in
 `kavach-frontend/e2e/` already starts the jar on a throwaway vault, seeds demo data and
 produces TOTP codes (`e2e/support/`). UI tests would be a second Playwright project beside
 `screenshots`.
 
-### 8. Encrypt item titles, usernames, URLs and notes
-`credential.purpose`, `username`, `url`, `notes` and `tags` are plain columns in `kavach.db`
-(passwords and secure-note bodies are encrypted), so anyone who can copy the file can see which
-accounts exist. Found 2026-12-07 while discussing profiles on a shared Windows login; README
-"What profiles protect" documents it. Needs a design first: search, sorting and the unique
-purpose constraint (409) rely on plain text; existing rows can only be migrated after unlock,
-when the key is available; new values under the master key must be re-wrapped in
-`changePassword`; backups made before the change keep the plain text.
 
 ## Dropped
 
