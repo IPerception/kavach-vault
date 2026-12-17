@@ -510,14 +510,18 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
 ### 1. Code signing for Kavach.exe -- required before sharing the download
-Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
-is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
-copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
+Windows Smart App Control blocks the unsigned jpackage launcher (CodeIntegrity events
+3077/3033). Seen 2026-12-17 on the owner's machine: locally built `dist\Kavach\Kavach.exe` is
+blocked too, not only browser-downloaded copies, so unblocking the zip does not help. The owner
+runs the jar. A shortcut pointing straight at `java.exe`/`javaw.exe` from a JDK unpacked from a
+zip (`C:\Software\OpenJDK-25.0.5`, every file Zone 3) is refused by the shell ("Dangerous file
+extension from the web", no CodeIntegrity event); typing the command, or a shortcut via
+`cmd.exe /c start "" ...javaw.exe -jar ...`, works (README "Download a release"). The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
 as a step in `release.yml` after jpackage. Options: Azure Artifact Signing (~$9.99/month,
 individuals in US/Canada, publisher = own name) or SignPath Foundation (free for OSS,
 publisher "SignPath Foundation", approval not guaranteed). Deferred (owner, 2026-12-15): Kavach
-is for the owner's household only, so nobody downloads it through a browser. Revisit before
-sharing it more widely; whether the owner is in the US/Canada is still open.
+is for the owner's household only and the jar works. Revisit before sharing it more widely;
+whether the owner is in the US/Canada is still open.
 
 ### 2. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
