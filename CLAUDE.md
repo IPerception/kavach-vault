@@ -277,7 +277,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.8.0**.
+Current release: **v1.9.0**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -475,9 +475,9 @@ the vault that made it, until the next master-password change. Design:
 - **Documents are not included** (owner decision); the dialog points to backups.
 - Favourites and password age survive an import. Audit: `VAULT_EXPORTED`, `VAULT_IMPORTED`.
 
-### Unreleased (next release, 1.9.0)
+### Released in v1.9.0
 
-**Item titles, usernames, URLs, notes and tags encrypted** (owner request 2026-12-12; design
+**Item titles, usernames, URLs, notes and tags encrypted** (#83; owner request 2026-12-12; design
 `docs/notes/item-encryption-plan.md`, docs/ENCRYPTION.md "Item text", docs/BACKUP.md). Also
 `Cache-Control: no-store` on every response (#82).
 
@@ -490,9 +490,6 @@ the vault that made it, until the next master-password change. Design:
 - Startup backup postponed while held rows exist and the vault was never unlocked since the
   upgrade; the next unlock runs it.
 - Lock screen shows the server's message for failures other than a wrong password.
-- Release notes must say: the upgrade is one-way (back up first; old versions cannot read the
-  converted vault), old backups still hold item names until they rotate out, unlock once after
-  upgrading.
 
 ## Planned Features (in priority order)
 
