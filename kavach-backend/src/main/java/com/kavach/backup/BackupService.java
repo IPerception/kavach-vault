@@ -1,6 +1,7 @@
 package com.kavach.backup;
 
 import com.kavach.auth.AuthService;
+import com.kavach.credential.ItemTextConvertedEvent;
 import com.kavach.document.DocumentFileStore;
 import com.kavach.repository.DocumentRepository;
 import org.slf4j.Logger;
@@ -22,7 +23,9 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -31,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -68,6 +72,8 @@ public class BackupService {
     private final Path destFile;
     private final String profile;
     private final Supplier<Optional<String>> vaultId;
+    // True when the startup backup was held back until the first unlock converted item text.
+    private final AtomicBoolean startupBackupPostponed = new AtomicBoolean();
 
     /**
      * The data dir comes from the Spring property (main() sets it as a system property in the
@@ -139,19 +145,93 @@ public class BackupService {
         }
     }
 
+    /**
+     * Backs up at startup, unless item text is still held in plain form (see
+     * {@link #plainItemTextWaiting()}): the snapshot would copy it, and nothing can convert it
+     * before the vault is unlocked. The backup is then postponed to the next unlock, which
+     * always follows a conversion attempt (see {@link #onItemTextConverted()}).
+     */
     @Async
     @EventListener(ApplicationReadyEvent.class)
     public void runStartupBackup() {
         if (!Files.exists(destFile)) {
             return;
         }
+        if (plainItemTextWaiting()) {
+            startupBackupPostponed.set(true);
+            log.info("Startup backup postponed until the vault is unlocked");
+            return;
+        }
+        runConfiguredBackup("Startup backup skipped");
+    }
+
+    /**
+     * Runs the startup backup that runStartupBackup postponed. Published by ItemTextConversion
+     * at every unlock that had held rows, after it converted them and scrubbed. Does nothing
+     * when no backup was postponed in this process.
+     */
+    @Async
+    @EventListener(ItemTextConvertedEvent.class)
+    public void onItemTextConverted() {
+        if (startupBackupPostponed.compareAndSet(true, false)) {
+            if (!runConfiguredBackup("Postponed startup backup skipped")) {
+                startupBackupPostponed.set(true); // try again at the next unlock
+            }
+        }
+    }
+
+    /** Whether a startup backup is being held until the next unlock (for tests and diagnostics). */
+    public boolean isStartupBackupPostponed() {
+        return startupBackupPostponed.get();
+    }
+
+    /** @return false when it failed; a missing or blank destination counts as nothing to do */
+    private boolean runConfiguredBackup(String failurePrefix) {
         try {
-            String dest = Files.readString(destFile).strip();
-            if (!dest.isBlank()) {
+            String dest = getDestination();
+            if (dest != null) {
                 backup(Path.of(dest));
             }
+            return true;
         } catch (IOException | RuntimeException e) {
-            log.warn("Startup backup skipped: {}", e.getMessage());
+            log.warn("{}: {}", failurePrefix, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Whether a snapshot taken now would copy plain item text: credential_plain holds rows AND
+     * no unlock has finished the conversion yet (vault_user.plaintext_scrubbed is false).
+     *
+     * The second condition keeps a damaged row from stopping backups for good. A row whose key
+     * no longer opens stays in credential_plain forever (design decision D3), but the first
+     * unlock after the upgrade runs the conversion and then the scrub, which sets the flag, and
+     * from then on a backup is allowed even though that row remains. The postponement therefore
+     * ends at the first successful unlock at the latest, and it is only ever in force while no
+     * unlock has happened since the upgrade. If the scrub keeps failing, the flag stays false
+     * and each start postpones again, but every unlock still runs the postponed backup, so a
+     * running Kavach is never left without one; "Back up now" is not gated at all.
+     *
+     * If the database cannot be asked, the answer is yes: backing up later is safe, copying
+     * plain text is not. A database without credential_plain (not yet upgraded, or a test
+     * database) has nothing held.
+     */
+    public boolean plainItemTextWaiting() {
+        try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
+            try (ResultSet table = st.executeQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential_plain'")) {
+                if (!table.next()) {
+                    return false;
+                }
+            }
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT EXISTS (SELECT 1 FROM credential_plain) "
+                            + "AND EXISTS (SELECT 1 FROM vault_user WHERE plaintext_scrubbed = 0)")) {
+                return rs.next() && rs.getInt(1) == 1;
+            }
+        } catch (SQLException e) {
+            log.warn("Could not check for plain item text, treating it as present: {}", e.getMessage());
+            return true;
         }
     }
 
@@ -206,6 +286,12 @@ public class BackupService {
         Files.deleteIfExists(destFile);
     }
 
+    /**
+     * Not gated by plainItemTextWaiting: "Back up now" needs a JWT, so the vault is unlocked,
+     * and every unlock converts held item text (and scrubs) before the session starts. Rows
+     * still held now can only be damaged-key rows, which stay plain by owner decision (D3), so
+     * copying them is no new exposure.
+     */
     public BackupResult runNow() throws IOException {
         String dest = getDestination();
         if (dest == null) {

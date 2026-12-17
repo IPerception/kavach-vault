@@ -210,12 +210,12 @@ class ItemTextConversionFailureTest {
     }
 
     @Test
-    void aConvertedVault_isMarkedNotYetScrubbed() {
+    void aConvertedVault_isScrubbedAtTheSameUnlock() {
         create("Gmail", "u1");
         makePending();
 
         authService.login(new LoginRequest("alice", VALID_PASSWORD), "127.0.0.1");
 
-        assertThat(userRepository.findByUsername("alice").orElseThrow().isPlaintextScrubbed()).isFalse();
+        assertThat(userRepository.findByUsername("alice").orElseThrow().isPlaintextScrubbed()).isTrue();
     }
 }

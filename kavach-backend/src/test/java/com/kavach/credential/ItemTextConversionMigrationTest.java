@@ -163,10 +163,10 @@ class ItemTextConversionMigrationTest {
         assertThat(jdbc.queryForObject("SELECT details_encrypted IS NULL AND title_mac IS NULL "
                 + "FROM credential WHERE id = ?", Integer.class, IDS.get(BROKEN))).isEqualTo(1);
 
-        // A title key now exists, and the file is marked as not yet scrubbed.
+        // A title key now exists, and the file was scrubbed at the same unlock.
         assertThat(jdbc.queryForObject("SELECT length(title_key_encrypted) > 0 FROM vault_user", Integer.class))
                 .isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT plaintext_scrubbed FROM vault_user", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT plaintext_scrubbed FROM vault_user", Integer.class)).isEqualTo(1);
     }
 
     @Test

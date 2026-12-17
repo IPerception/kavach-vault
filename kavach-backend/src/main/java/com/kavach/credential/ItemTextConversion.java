@@ -12,11 +12,17 @@ import com.kavach.repository.CredentialRepository;
 import com.kavach.repository.VaultUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.SecretKey;
+import javax.sql.DataSource;
 import java.nio.ByteBuffer;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -40,8 +46,17 @@ import java.util.concurrent.locks.Lock;
  * is left held and keeps listing with its plain text; it is retried at every unlock and is
  * removed with the item. Only ids are logged, never text.
  *
+ * After the commit the database file still holds the old text in freed pages and in the
+ * write-ahead log, so convertPending then scrubs: VACUUM rewrites the file (into the WAL), and
+ * wal_checkpoint(TRUNCATE) moves that into the main file and empties the WAL. plaintext_scrubbed
+ * records that this finished; until it is true every unlock tries again, so a scrub blocked by
+ * another program reading the file only delays the cleanup. A failed scrub never fails the login.
+ * When rows were pending, ItemTextConvertedEvent is published last (see BackupService).
+ *
  * Lock order (see MasterKeyLock): the master-key READ lock is taken before the transaction
- * opens, never inside it; the connection pool has a single connection.
+ * opens, never inside it; the connection pool has a single connection. The scrub runs after
+ * both are gone: VACUUM cannot run inside a transaction, and the pool's one connection must be
+ * free for it.
  */
 @Component
 public class ItemTextConversion {
@@ -55,6 +70,8 @@ public class ItemTextConversion {
     private final ItemDetailsCipher itemDetailsCipher;
     private final MasterKeyLock masterKeyLock;
     private final TransactionTemplate transactionTemplate;
+    private final DataSource dataSource;
+    private final ApplicationEventPublisher eventPublisher;
 
     // Test hook: throw once this many rows have been converted, to prove the rollback. -1 = off.
     private volatile int failAfterRows = -1;
@@ -65,7 +82,9 @@ public class ItemTextConversion {
                               EncryptionService encryptionService,
                               ItemDetailsCipher itemDetailsCipher,
                               MasterKeyLock masterKeyLock,
-                              TransactionTemplate transactionTemplate) {
+                              TransactionTemplate transactionTemplate,
+                              DataSource dataSource,
+                              ApplicationEventPublisher eventPublisher) {
         this.credentialRepository = credentialRepository;
         this.credentialPlainRepository = credentialPlainRepository;
         this.userRepository = userRepository;
@@ -73,6 +92,8 @@ public class ItemTextConversion {
         this.itemDetailsCipher = itemDetailsCipher;
         this.masterKeyLock = masterKeyLock;
         this.transactionTemplate = transactionTemplate;
+        this.dataSource = dataSource;
+        this.eventPublisher = eventPublisher;
     }
 
     void failAfterRows(int rows) {
@@ -80,16 +101,25 @@ public class ItemTextConversion {
     }
 
     /**
-     * Encrypts every held row it can.
+     * Encrypts every held row it can, scrubs the database file if it is not yet scrubbed, and
+     * announces the conversion when there was anything held.
      *
      * @param masterKey the key just derived from the password (the session has not started)
      * @return how many rows were converted
      * @throws VaultUpgradeException when the transaction failed; nothing was changed
      */
     public int convertPending(Long userId, SecretKey masterKey) {
-        if (credentialPlainRepository.count() == 0) {
-            return 0;
+        boolean pending = credentialPlainRepository.count() > 0;
+        int converted = pending ? convertLocked(userId, masterKey) : 0;
+        // Also when nothing was held: an earlier scrub may have failed and left the flag false.
+        scrubIfNeeded(userId);
+        if (pending) {
+            eventPublisher.publishEvent(new ItemTextConvertedEvent());
         }
+        return converted;
+    }
+
+    private int convertLocked(Long userId, SecretKey masterKey) {
         Lock keyLock = masterKeyLock.readLock();
         keyLock.lock();
         try {
@@ -101,6 +131,52 @@ public class ItemTextConversion {
             throw new VaultUpgradeException(e);
         } finally {
             keyLock.unlock();
+        }
+    }
+
+    /**
+     * Rewrites the database file when plaintext_scrubbed is false, and sets it true only if the
+     * rewrite completed. Never throws: the password was right, so the unlock goes on and the
+     * next one retries.
+     *
+     * No lock and no transaction is held here, and this thread holds no connection (the
+     * reads above returned theirs; open-in-view is off), so the pool's single connection is free.
+     */
+    private void scrubIfNeeded(Long userId) {
+        try {
+            if (userRepository.findById(userId).map(VaultUser::isPlaintextScrubbed).orElse(true)) {
+                return;
+            }
+            if (!vacuumAndCheckpoint()) {
+                log.warn("The database file could not be fully rewritten (another program may have it "
+                        + "open); the cleanup of old item text will be retried at the next unlock");
+                return;
+            }
+            transactionTemplate.executeWithoutResult(status ->
+                    userRepository.findById(userId).ifPresent(user -> {
+                        user.setPlaintextScrubbed(true);
+                        userRepository.save(user);
+                    }));
+        } catch (SQLException | RuntimeException e) {
+            log.warn("The database file could not be rewritten; the cleanup of old item text will be "
+                    + "retried at the next unlock: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * VACUUM writes the rewritten file into the WAL; only the checkpoint moves it into the main
+     * file and empties the WAL, so both are needed (measured: VACUUM alone left the old text).
+     * wal_checkpoint returns (busy, log, checkpointed); busy=1 means a reader stopped it.
+     *
+     * @return true when the checkpoint was not blocked
+     */
+    private boolean vacuumAndCheckpoint() throws SQLException {
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("VACUUM");
+            try (ResultSet result = statement.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)")) {
+                return result.next() && result.getInt(1) == 0;
+            }
         }
     }
 

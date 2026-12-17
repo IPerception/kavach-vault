@@ -1,5 +1,6 @@
 package com.kavach.backup;
 
+import com.kavach.credential.ItemTextConvertedEvent;
 import com.kavach.document.DocumentFileStore;
 import com.kavach.repository.DocumentRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +10,7 @@ import org.sqlite.SQLiteDataSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -513,5 +515,129 @@ class BackupServiceTest {
         service.backup(dest);
 
         assertThat(destFiles()).noneMatch(n -> n.endsWith("-wal") || n.endsWith("-shm") || n.endsWith("-journal"));
+    }
+
+    // ---- startup backup postponed while plain item text is held ----
+
+    /** The tables the gate reads, with one held row and the given plaintext_scrubbed flag. */
+    private void heldRow(int scrubbed) throws Exception {
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE credential_plain (credential_id INTEGER PRIMARY KEY, purpose TEXT)");
+            st.execute("CREATE TABLE vault_user (id INTEGER PRIMARY KEY, plaintext_scrubbed INTEGER NOT NULL)");
+            st.execute("INSERT INTO credential_plain VALUES (1, 'held')");
+            st.execute("INSERT INTO vault_user VALUES (1, " + scrubbed + ")");
+        }
+    }
+
+    @Test
+    void startupBackupIsPostponedWhileTextIsHeldAndNoUnlockHasConvertedIt() throws Exception {
+        heldRow(0);
+        service.setDestination(dest.toString());
+
+        service.runStartupBackup();
+
+        assertThat(destFiles()).isEmpty();
+        assertThat(service.isStartupBackupPostponed()).isTrue();
+    }
+
+    @Test
+    void thePostponedBackupRunsWhenTheConversionEventArrives() throws Exception {
+        heldRow(0);
+        service.setDestination(dest.toString());
+        service.runStartupBackup();
+
+        service.onItemTextConverted();
+
+        assertThat(destFiles()).hasSize(1);
+        assertThat(service.isStartupBackupPostponed()).isFalse();
+        service.onItemTextConverted(); // already done: no second backup
+        assertThat(destFiles()).hasSize(1);
+    }
+
+    @Test
+    void theConversionEventDoesNotBackUpWhenNothingWasPostponed() throws Exception {
+        createTable();
+        service.setDestination(dest.toString());
+
+        service.onItemTextConverted();
+
+        assertThat(destFiles()).isEmpty();
+    }
+
+    @Test
+    void aFailedPostponedBackupStaysPendingForTheNextUnlock() throws Exception {
+        heldRow(0);
+        service.setDestination(dest.toString());
+        service.runStartupBackup();
+        Files.delete(dest); // the destination folder is gone
+
+        service.onItemTextConverted();
+        assertThat(service.isStartupBackupPostponed()).isTrue();
+
+        Files.createDirectory(dest);
+        service.onItemTextConverted();
+        assertThat(destFiles()).hasSize(1);
+        assertThat(service.isStartupBackupPostponed()).isFalse();
+    }
+
+    @Test
+    void aDamagedRowStillHeldAfterAnUnlockDoesNotPostponeBackupsAgain() throws Exception {
+        heldRow(1); // the conversion and scrub finished once; the damaged-key row stays held (D3)
+        service.setDestination(dest.toString());
+
+        service.runStartupBackup();
+
+        assertThat(destFiles()).hasSize(1);
+        assertThat(service.isStartupBackupPostponed()).isFalse();
+    }
+
+    @Test
+    void startupBackupRunsWhenNothingIsHeld() throws Exception {
+        heldRow(0);
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("DELETE FROM credential_plain");
+        }
+        service.setDestination(dest.toString());
+
+        service.runStartupBackup();
+
+        assertThat(destFiles()).hasSize(1);
+    }
+
+    @Test
+    void aDatabaseWithoutTheHoldingTableHasNothingHeld() throws Exception {
+        createTable();
+        assertThat(service.plainItemTextWaiting()).isFalse();
+    }
+
+    @Test
+    void ifTheDatabaseCannotBeAskedTextIsAssumedHeld() throws Exception {
+        javax.sql.DataSource broken = mock(javax.sql.DataSource.class);
+        when(broken.getConnection()).thenThrow(new SQLException("locked"));
+        BackupService blind = new BackupService(broken, dataDir, new DocumentFileStore(dataDir),
+                new BackupDatabaseReader(), documentRepository);
+        blind.setDestination(dest.toString());
+
+        blind.runStartupBackup();
+
+        assertThat(destFiles()).isEmpty();
+        assertThat(blind.isStartupBackupPostponed()).isTrue();
+    }
+
+    @Test
+    void backUpNowIsNotPostponed() throws Exception {
+        // It needs an unlocked vault, and every unlock converts first; rows still held are
+        // damaged-key rows that stay plain by design.
+        heldRow(0);
+        service.setDestination(dest.toString());
+
+        service.runNow();
+
+        assertThat(destFiles()).hasSize(1);
+    }
+
+    @Test
+    void theEventTypeCarriesNoData() {
+        assertThat(ItemTextConvertedEvent.class.getRecordComponents()).isEmpty();
     }
 }
