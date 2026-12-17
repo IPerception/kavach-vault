@@ -42,22 +42,22 @@
 }
 :root.dark {
   color-scheme: dark;
-  --k-bg: #0B0E13;
-  --k-side: #0D1117;
-  --k-panel: #10141B;
-  --k-raised: #151A22;
-  --k-input: #0B0E13;
-  --k-border: #1F2630;
-  --k-line: #161B23;
+  --k-bg: #000000;
+  --k-side: #000000;
+  --k-panel: #0A0A0A;
+  --k-raised: #121212;
+  --k-input: #000000;
+  --k-border: #262626;
+  --k-line: #1A1A1A;
   /* Warm ivory text ramp to sit with the gold (was cool grey #E6E8EB / #C3C9D2 / #9AA3B0).
-     Contrast on bg / panel / raised / chip: text 15.5-12.4, soft 11.8-9.4, muted 7.4-5.9. */
+     Contrast on bg / panel / raised / chip: text 16.9-12.4, soft 12.8-9.4, muted 8.0-5.9. */
   --k-text: #ECE6D8;
   --k-soft: #D2C9B6;
   --k-muted: #A89F8C;
-  --k-nav-active: #1A202A;
+  --k-nav-active: #1A1A1A;
   --k-chip: #1D2532;
   --k-chip-border: #2C3746;
-  --k-row-hover: #151B24;
+  --k-row-hover: #141414;
   --k-tile: #1E2A3D;
   --k-tile-fg: #AFC6EA;
   --k-track: #232932;
