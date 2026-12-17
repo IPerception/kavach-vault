@@ -277,7 +277,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.9.0**.
+Current release: **v1.9.1**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -491,6 +491,13 @@ the vault that made it, until the next master-password change. Design:
   upgrade; the next unlock runs it.
 - Lock screen shows the server's message for failures other than a wrong password.
 
+### Released in v1.9.1
+
+- **True black dark mode** (#86) -- background, sidebar and status bar `#000000`, panels
+  `#0A0A0A`, raised `#121212`, neutral grey borders; light mode unchanged (owner tried bright
+  white and kept ivory). Landing page and dark README screenshots match.
+- Docs: running the jar on Windows with Smart App Control (#85).
+
 ## Planned Features (in priority order)
 
 ### UI conventions (from the v1.4.0 redesign)
@@ -523,7 +530,11 @@ publisher "SignPath Foundation", approval not guaranteed). Deferred (owner, 2026
 is for the owner's household only and the jar works. Revisit before sharing it more widely;
 whether the owner is in the US/Canada is still open.
 
-### 2. OWASP Dependency-Check in CI
+### 2. OWASP Dependency-Check in CI -- deferred (owner, 2026-12-17)
+Deferred: Kavach listens only on 127.0.0.1, Dependabot does bump the Spring Boot parent (which
+brings fixed Tomcat/Jackson/Logback), and the full plugin needs an NVD key plus regular
+false-positive triage. Lighter option if revisited: a weekly OSV-Scanner workflow that opens an
+issue. Original note:
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
