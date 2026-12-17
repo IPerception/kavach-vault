@@ -73,12 +73,42 @@ class LiquibaseMigrationTest {
         try (Connection conn = dataSource.getConnection()) {
             assertColumnExists(conn, "credential", "id");
             assertColumnExists(conn, "credential", "user_id");
-            assertColumnExists(conn, "credential", "purpose");
-            assertColumnExists(conn, "credential", "username");
             assertColumnExists(conn, "credential", "encrypted_password");
             assertColumnExists(conn, "credential", "dek_encrypted");
             assertColumnExists(conn, "credential", "created_at");
             assertColumnExists(conn, "credential", "updated_at");
+        }
+    }
+
+    @Test
+    void credential_itemTextIsEncrypted_plainColumnsAreGone() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            assertColumnExists(conn, "credential", "details_encrypted");
+            assertColumnExists(conn, "credential", "title_mac");
+            for (String column : new String[]{"purpose", "username", "url", "notes", "tags"}) {
+                assertColumnMissing(conn, "credential", column);
+            }
+            assertThat(indexSql(conn, "uq_credential_user_title_mac"))
+                    .contains("UNIQUE").contains("user_id").contains("title_mac");
+            assertThat(indexSql(conn, "uq_credential_user_purpose")).isNull();
+        }
+    }
+
+    @Test
+    void credentialPlain_isTheHoldingTable() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            assertTableExists(conn, "credential_plain");
+            for (String column : new String[]{"credential_id", "purpose", "username", "url", "notes", "tags"}) {
+                assertColumnExists(conn, "credential_plain", column);
+            }
+        }
+    }
+
+    @Test
+    void vaultUser_hasTitleKeyAndScrubbedFlag() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            assertColumnExists(conn, "vault_user", "title_key_encrypted");
+            assertColumnExists(conn, "vault_user", "plaintext_scrubbed");
         }
     }
 
@@ -87,6 +117,24 @@ class LiquibaseMigrationTest {
             assertThat(rs.next())
                     .as("Table '%s' should exist after Liquibase migration", tableName)
                     .isTrue();
+        }
+    }
+
+    private void assertColumnMissing(Connection conn, String tableName, String columnName) throws Exception {
+        try (ResultSet rs = conn.getMetaData().getColumns(null, null, tableName, columnName)) {
+            assertThat(rs.next())
+                    .as("Column '%s.%s' should be gone", tableName, columnName)
+                    .isFalse();
+        }
+    }
+
+    /** The CREATE statement of an index, or null when it does not exist. */
+    private String indexSql(Connection conn, String indexName) throws Exception {
+        try (var st = conn.prepareStatement("SELECT sql FROM sqlite_master WHERE type='index' AND name=?")) {
+            st.setString(1, indexName);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
         }
     }
 

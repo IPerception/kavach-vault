@@ -169,8 +169,8 @@ New Master Key: [f7 2a 04 d1 ... 89 3c]   (derived from new password + NEW salt)
 A new salt is generated so that the new master key bears no mathematical relationship
 to the old one, even if the password is similar.
 
-**For each credential**, CredentialService does the following inside a single
-@Transactional method:
+**For each credential**, `AuthService.changePassword` does the following in one transaction
+(holding the `MasterKeyLock` write lock):
 
 ```
 1. Decrypt dek_encrypted with OLD Master Key  ->  DEK  (in RAM)
@@ -196,8 +196,11 @@ There is no partial migration state.
 **After the re-encryption completes:**
 - vault_user.master_password_hash is updated to the new BCrypt hash
 - vault_user.pbkdf2_salt is updated to the new salt
-- SessionKeyStore is cleared (master key zeroed)
-- The user is forced to log in again with the new password
+- The new master key replaces the old one in SessionKeyStore; the session stays unlocked
+
+Item text (titles, usernames, URLs, notes, tags) is under each item's own DEK, so like the
+password it is never touched. The only other values re-wrapped are document DEKs, the TOTP
+secret and the title key (see "Item text" below).
 
 ---
 
@@ -237,6 +240,9 @@ SessionKeyStore.clear() is called on every exit path:
 | encrypted DEK         | credential table  | AES-256-GCM ciphertext        |
 | Plaintext password    | RAM only          | char[], cleared after 60s     |
 | Encrypted password    | credential table  | AES-256-GCM ciphertext        |
+| Item text (title, username, URL, notes, tags) | credential.details_encrypted | AES-256-GCM under the item DEK, padded to 64 bytes |
+| Title MAC             | credential.title_mac | HMAC-SHA256 under the title key |
+| Title key             | vault_user.title_key_encrypted | Wrapped by the master key |
 | SMTP credentials      | app_config table  | AES-256-GCM ciphertext        |
 | Document file         | documents/<id>.kvdoc | AES-256-GCM ciphertext (own DEK) |
 | Document title        | document table    | AES-256-GCM ciphertext (document DEK) |
@@ -299,3 +305,35 @@ Export Key + IV -> AES-256-GCM -> the entries, as JSON
 - Version 1 files (Kavach 1.7.0 and earlier) were encrypted directly under the vault's master
   key. They still import, but only into the vault that made them and only until its master
   password changes.
+
+## Item text
+
+Since 1.9.0 an item's title, username, URL, notes and tags are one JSON blob, padded with
+spaces to a multiple of 64 bytes and encrypted under the item's own DEK
+(`credential.details_encrypted`, `ItemDetailsCipher`). Using the DEK ties the text to its
+password: a blob moved onto another row fails the GCM check, and a master password change only
+re-wraps DEKs. When a password edit makes a new DEK, the text is re-sealed under it.
+
+Titles must stay unique (an import skips existing titles; a duplicate is a 409), so each row
+also stores `title_mac` = HMAC-SHA256(title key, exact UTF-8 title) under a unique index on
+(user_id, title_mac). Matching is exact, as before: case and spaces count. The title key is 32
+random bytes per vault, wrapped by the master key in `vault_user.title_key_encrypted` and
+re-wrapped by `changePassword`; the MACs themselves never change. Across backups of one vault
+the MAC shows that the same title exists in both; across vaults nothing.
+
+Left plain on purpose: item type, favourite flag, created / updated / password-changed dates,
+row ids and blob sizes. They show how many items there are and when they changed, not which
+accounts they are.
+
+**Upgrade from plain columns.** Changeset 014 (startup, one transaction) copies the old
+columns into a holding table `credential_plain`, drops them, and adds the new columns; no key
+exists yet. The first unlock (`ItemTextConversion`, called by `AuthService.login` before the
+session starts) encrypts each held row in one transaction, opens it again and compares, then
+deletes the held copy. A failure rolls everything back and the unlock returns 503 with nothing
+changed; the next unlock retries. A row whose DEK no longer opens (already unrevealable) keeps
+its held copy and its plain title, and is retried at each unlock. Then the database file is
+rewritten (`VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`, measured to be what removes the
+freed pages) and `vault_user.plaintext_scrubbed` is set; a blocked rewrite is retried at the
+next unlock. The startup backup waits until that first unlock (see BACKUP.md). Kavach 1.8.0 and
+earlier cannot use a converted database: they unlock but item calls fail, and nothing on disk
+changes.

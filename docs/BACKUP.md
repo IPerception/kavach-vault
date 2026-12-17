@@ -34,9 +34,21 @@ if you no longer need those backups. A folder with no marker is claimed on its f
 Documents are copied only when new, and a mirror file is removed only when none of the 5
 kept database backups (nor the live database) refers to it. Deleting a document therefore
 leaves its backup copy until it rotates out of the 5 kept backups. What is encrypted
-in the vault is encrypted in the backup too; item titles, usernames, URLs, tags and the notes
-field on password entries are plain text in both. A backup opens only with the master password (and the
+in the vault is encrypted in the backup too. A backup opens only with the master password (and the
 authenticator code) that were current when that backup was made.
+
+## Backups made before 1.9.0
+
+Before 1.9.0, item titles, usernames, URLs, tags and the notes field were plain text in the
+database, so backups made by earlier versions show them to anyone who opens the file. 1.9.0
+encrypts them at the first unlock after the upgrade; until then the startup backup is held
+back, so no new backup contains them. Old backups are not deleted automatically, so a
+pre-upgrade backup stays available as a way back (1.9.0 changes the database in a way older
+versions cannot read). They rotate out as new backups are made: after 5 more backups (startups
+or "Back up now") none are left. Delete them by hand sooner if you prefer, along with any
+copies you made elsewhere.
+
+Restoring a pre-1.9.0 backup into a profile works: the next start and unlock convert it again.
 
 ## Restore one document
 

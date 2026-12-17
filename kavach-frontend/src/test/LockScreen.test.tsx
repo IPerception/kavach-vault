@@ -14,6 +14,9 @@ vi.mock('../api/auth', async (importOriginal) => ({
 
 const VAULT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 
+// What axios rejects with for an HTTP error response.
+const httpError = (status: number, detail?: string) => ({ response: { status, data: detail ? { detail } : {} } })
+
 function renderLock(vaultId: string | undefined = VAULT, profile?: string | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   // App loads the status before showing the lock screen; seed the same cache entry.
@@ -80,12 +83,41 @@ describe('LockScreen', () => {
 
   it('shows "Incorrect password" when login fails', async () => {
     localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
-    vi.mocked(login).mockRejectedValue(new Error('401'))
+    vi.mocked(login).mockRejectedValue(httpError(401))
     renderLock()
     await userEvent.type(screen.getByLabelText('Master password'), 'wrong')
     await userEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     expect(await screen.findByText('Incorrect password')).toBeInTheDocument()
     expect(useKavachStore.getState().status).toBe('locked')
+  })
+
+  it('shows the server message when the vault upgrade failed (503), not "Incorrect password"', async () => {
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
+    const detail = "Kavach could not finish encrypting this vault's item names. Nothing was changed."
+    vi.mocked(login).mockRejectedValue(httpError(503, detail))
+    renderLock()
+    await userEvent.type(screen.getByLabelText('Master password'), 'right{Enter}')
+    expect(await screen.findByText(detail)).toBeInTheDocument()
+    expect(screen.queryByText('Incorrect password')).not.toBeInTheDocument()
+    expect(useKavachStore.getState().status).toBe('locked')
+  })
+
+  it('shows the server message for a lockout (429)', async () => {
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
+    vi.mocked(login).mockRejectedValue(httpError(429, 'Too many login attempts. Try again in 15 minutes.'))
+    renderLock()
+    await userEvent.type(screen.getByLabelText('Master password'), 'x{Enter}')
+    expect(await screen.findByText('Too many login attempts. Try again in 15 minutes.')).toBeInTheDocument()
+    expect(screen.queryByText('Incorrect password')).not.toBeInTheDocument()
+  })
+
+  it('shows a generic message when there is no server response (network error)', async () => {
+    localStorage.setItem(`kavach_username:${VAULT}`, 'prashu')
+    vi.mocked(login).mockRejectedValue(new Error('Network Error'))
+    renderLock()
+    await userEvent.type(screen.getByLabelText('Master password'), 'x{Enter}')
+    expect(await screen.findByText('Could not unlock. Try again.')).toBeInTheDocument()
+    expect(screen.queryByText('Incorrect password')).not.toBeInTheDocument()
   })
 
   it('unlocks with the right password (Enter submits)', async () => {
@@ -107,7 +139,7 @@ describe('LockScreen', () => {
   })
 
   it('does not remember a username when the unlock fails', async () => {
-    vi.mocked(login).mockRejectedValue(new Error('401'))
+    vi.mocked(login).mockRejectedValue(httpError(401))
     renderLock()
     await userEvent.type(screen.getByLabelText('Username'), 'someone')
     await userEvent.type(screen.getByLabelText('Master password'), 'wrong{Enter}')

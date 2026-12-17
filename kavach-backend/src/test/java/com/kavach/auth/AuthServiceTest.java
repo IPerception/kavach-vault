@@ -1,5 +1,8 @@
 package com.kavach.auth;
 
+import com.kavach.credential.ItemDetails;
+import com.kavach.credential.ItemDetailsCipher;
+import com.kavach.credential.ItemTextConversion;
 import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.KeyDerivationService;
 import com.kavach.crypto.MasterKeyLock;
@@ -12,6 +15,7 @@ import com.kavach.dto.request.LoginRequest;
 import com.kavach.dto.request.RegisterRequest;
 import com.kavach.event.AuditEvent;
 import com.kavach.exception.InvalidCredentialsException;
+import com.kavach.exception.VaultUpgradeException;
 import com.kavach.exception.VaultAlreadyInitializedException;
 import com.kavach.repository.CredentialRepository;
 import com.kavach.repository.DocumentRepository;
@@ -48,6 +52,7 @@ class AuthServiceTest {
     @Mock CredentialRepository credentialRepository;
     @Mock EncryptionService encryptionService;
     @Mock DocumentRepository documentRepository;
+    @Mock ItemTextConversion itemTextConversion;
 
     private AuthService authService;
 
@@ -56,7 +61,7 @@ class AuthServiceTest {
         authService = new AuthService(userRepository, passwordEncoder,
                 keyDerivationService, sessionKeyStore, eventPublisher,
                 credentialRepository, encryptionService, documentRepository,
-                new MasterKeyLock(), com.kavach.TestTransactions.noop());
+                new MasterKeyLock(), com.kavach.TestTransactions.noop(), itemTextConversion);
     }
 
     @Test
@@ -72,6 +77,19 @@ class AuthServiceTest {
                 "alice".equals(u.getUsername()) &&
                 "$2a$hashed".equals(u.getMasterPasswordHash())
         ));
+    }
+
+    @Test
+    void register_marksANewVaultAsScrubbed() {
+        when(userRepository.count()).thenReturn(0L);
+        when(passwordEncoder.encode("Password1!")).thenReturn("$2a$hashed");
+        when(keyDerivationService.generateSalt()).thenReturn(new byte[16]);
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        authService.register(new RegisterRequest("alice", "alice@example.com", "Password1!"));
+
+        // Nothing was ever plain in a new vault, so there is no old text for a scrub to remove.
+        verify(userRepository).save(argThat(VaultUser::isPlaintextScrubbed));
     }
 
     @Test
@@ -112,6 +130,37 @@ class AuthServiceTest {
         AuditEvent event = (AuditEvent) captor.getValue();
         assertThat(event.action()).isEqualTo(AuditAction.LOGIN);
         assertThat(event.ipAddress()).isEqualTo("10.0.0.1");
+    }
+
+    @Test
+    void login_convertsItemTextBeforeTheSessionStarts() {
+        VaultUser user = buildUser();
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        when(keyDerivationService.deriveKey("Password1!", new byte[16])).thenReturn(new byte[32]);
+
+        authService.login(new LoginRequest("alice", "Password1!"), "127.0.0.1");
+
+        org.mockito.InOrder order = inOrder(itemTextConversion, sessionKeyStore);
+        order.verify(itemTextConversion).convertPending(eq(1L), any());
+        order.verify(sessionKeyStore).startSession(any());
+    }
+
+    @Test
+    void login_whenTheConversionFails_startsNoSessionAndRecordsNoFailedAttempt() {
+        VaultUser user = buildUser();
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password1!", "$2a$hashed")).thenReturn(true);
+        when(keyDerivationService.deriveKey("Password1!", new byte[16])).thenReturn(new byte[32]);
+        when(itemTextConversion.convertPending(eq(1L), any()))
+                .thenThrow(new VaultUpgradeException(new IllegalStateException("boom")));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("alice", "Password1!"), "127.0.0.1"))
+                .isInstanceOf(VaultUpgradeException.class);
+
+        verify(sessionKeyStore, never()).startSession(any());
+        // The password was right, so neither LOGIN nor LOGIN_FAILED is recorded.
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -169,7 +218,7 @@ class AuthServiceTest {
     void changePassword_success_reEncryptsDeksAndUpdatesUser() {
         VaultUser user = buildUser();
         Credential credential = Credential.builder()
-                .id(1L).user(user).purpose("Gmail").username("alice")
+                .id(1L).user(user)
                 .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
 
@@ -198,7 +247,7 @@ class AuthServiceTest {
         LocalDateTime changed = LocalDateTime.of(2025, 1, 1, 12, 0);
         LocalDateTime updated = LocalDateTime.of(2025, 6, 1, 12, 0);
         Credential credential = Credential.builder()
-                .id(1L).user(user).purpose("Gmail").username("alice")
+                .id(1L).user(user)
                 .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
                 .createdAt(changed).updatedAt(updated).passwordChangedAt(changed).build();
 
@@ -230,7 +279,7 @@ class AuthServiceTest {
         AuthService service = new AuthService(userRepository, passwordEncoder,
                 keyDerivationService, sessionKeyStore, eventPublisher,
                 credentialRepository, crypto, documentRepository,
-                new MasterKeyLock(), com.kavach.TestTransactions.noop());
+                new MasterKeyLock(), com.kavach.TestTransactions.noop(), itemTextConversion);
 
         byte[] oldKey = new byte[32];
         byte[] newKey = new byte[32];
@@ -239,13 +288,20 @@ class AuthServiceTest {
         SecretKeySpec oldSpec = new SecretKeySpec(oldKey, "AES");
         SecretKeySpec newSpec = new SecretKeySpec(newKey, "AES");
 
+        ItemDetailsCipher cipher = new ItemDetailsCipher(crypto);
         byte[] totpSecret = "JBSWY3DPEHPK3PXP".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] dek = crypto.generateDek();
+        byte[] titleKey = cipher.newTitleKey();
+        ItemDetails details = new ItemDetails("Gmail", "alice", "https://mail.google.com", "n", List.of("a"));
         VaultUser user = buildUser();
         user.setTotpSecretEncrypted(crypto.encrypt(totpSecret, oldSpec));
+        user.setTitleKeyEncrypted(crypto.encrypt(titleKey, oldSpec));
+        byte[] titleMac = cipher.titleMac(titleKey, "Gmail");
+        byte[] detailsBlob = cipher.seal(details, crypto.bytesToKey(dek));
         Credential credential = Credential.builder()
-                .id(1L).user(user).purpose("Gmail").username("alice")
+                .id(1L).user(user)
                 .encryptedPassword(new byte[60]).dekEncrypted(crypto.encrypt(dek, oldSpec))
+                .detailsEncrypted(detailsBlob.clone()).titleMac(titleMac.clone())
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
 
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
@@ -261,6 +317,18 @@ class AuthServiceTest {
 
         assertThat(crypto.decrypt(user.getTotpSecretEncrypted(), newSpec)).isEqualTo(totpSecret);
         assertThat(crypto.decrypt(credential.getDekEncrypted(), newSpec)).isEqualTo(dek);
+
+        // The title key is re-wrapped too, to the same key, so a new item with the same title
+        // still gets the same MAC and the unique index still refuses it (the 409 itself is
+        // checked end to end in VaultFlowEndToEndTest).
+        byte[] titleKeyAfter = crypto.decrypt(user.getTitleKeyEncrypted(), newSpec);
+        assertThat(titleKeyAfter).isEqualTo(titleKey);
+        assertThat(cipher.titleMac(titleKeyAfter, "Gmail")).isEqualTo(credential.getTitleMac());
+        // The item text and the stored MAC are not touched: only wrapped keys move.
+        assertThat(credential.getTitleMac()).isEqualTo(titleMac);
+        assertThat(credential.getDetailsEncrypted()).isEqualTo(detailsBlob);
+        byte[] dekAfter = crypto.decrypt(credential.getDekEncrypted(), newSpec);
+        assertThat(cipher.open(credential.getDetailsEncrypted(), crypto.bytesToKey(dekAfter))).isEqualTo(details);
     }
 
     @Test
@@ -303,7 +371,7 @@ class AuthServiceTest {
         };
         AuthService service = new AuthService(userRepository, passwordEncoder, keyDerivationService,
                 sessionKeyStore, eventPublisher, credentialRepository, real, documentRepository,
-                new MasterKeyLock(), com.kavach.TestTransactions.noop());
+                new MasterKeyLock(), com.kavach.TestTransactions.noop(), itemTextConversion);
 
         VaultUser user = buildUser();
         byte[] oldKeyBytes = new byte[32];
@@ -349,7 +417,7 @@ class AuthServiceTest {
     void changePassword_zeroesTheUnwrappedCredentialDek() {
         VaultUser user = buildUser();
         Credential credential = Credential.builder()
-                .id(1L).user(user).purpose("Gmail").username("alice")
+                .id(1L).user(user)
                 .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
         byte[] unwrappedDek = new byte[]{9, 9, 9, 9};

@@ -56,4 +56,20 @@ public class VaultUser {
 
     @Column(name = "totp_secret_encrypted")
     private byte[] totpSecretEncrypted;
+
+    /**
+     * 32 random bytes keying the item-title MACs (credential.title_mac), wrapped by the master
+     * key: [IV | ciphertext | tag]. Null until the first item is created or converted.
+     * Re-wrapped by AuthService.changePassword like every value under the master key.
+     */
+    @Column(name = "title_key_encrypted")
+    private byte[] titleKeyEncrypted;
+
+    /**
+     * True once the database file has been rewritten since item text stopped being stored
+     * in plain columns, so no old page still holds it. New vaults start true; a conversion
+     * sets it false until the file has been scrubbed.
+     */
+    @Column(name = "plaintext_scrubbed", nullable = false)
+    private boolean plaintextScrubbed;
 }

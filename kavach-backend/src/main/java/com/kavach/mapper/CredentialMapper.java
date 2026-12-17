@@ -1,41 +1,30 @@
 package com.kavach.mapper;
 
+import com.kavach.credential.ItemDetails;
 import com.kavach.domain.Credential;
 import com.kavach.dto.CredentialSummaryDto;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
-import java.util.Arrays;
-import java.util.List;
-
 /**
  * MapStruct generates the implementation at compile time.
- * Encrypted fields (encryptedPassword, dekEncrypted, iv) are deliberately
- * omitted from toSummaryDto so they are never accidentally included in API responses.
+ * Encrypted fields (encryptedPassword, dekEncrypted, detailsEncrypted, titleMac) are
+ * deliberately omitted from toSummaryDto so they are never accidentally included in API
+ * responses. The item text comes from the decrypted ItemDetails, not from the entity.
  */
 @Mapper(componentModel = "spring")
 public interface CredentialMapper {
 
-    @Mapping(target = "id", source = "id")
-    @Mapping(target = "purpose", source = "purpose")
-    @Mapping(target = "username", source = "username")
-    @Mapping(target = "url", source = "url")
-    @Mapping(target = "notes", source = "notes")
-    @Mapping(target = "tags", expression = "java(parseTags(credential.getTags()))")
-    @Mapping(target = "credentialType", source = "credentialType")
-    @Mapping(target = "favourite", source = "favourite")
-    @Mapping(target = "createdAt", source = "createdAt")
-    @Mapping(target = "updatedAt", source = "updatedAt")
-    @Mapping(target = "passwordChangedAt", source = "passwordChangedAt")
-    CredentialSummaryDto toSummaryDto(Credential credential);
-
-    List<CredentialSummaryDto> toSummaryDtoList(List<Credential> credentials);
-
-    default List<String> parseTags(String raw) {
-        if (raw == null || raw.isBlank()) return List.of();
-        return Arrays.stream(raw.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .toList();
-    }
+    @Mapping(target = "id", source = "credential.id")
+    @Mapping(target = "purpose", source = "details.title")
+    @Mapping(target = "username", source = "details.username")
+    @Mapping(target = "url", source = "details.url")
+    @Mapping(target = "notes", source = "details.notes")
+    @Mapping(target = "tags", source = "details.tags")
+    @Mapping(target = "credentialType", source = "credential.credentialType")
+    @Mapping(target = "favourite", source = "credential.favourite")
+    @Mapping(target = "createdAt", source = "credential.createdAt")
+    @Mapping(target = "updatedAt", source = "credential.updatedAt")
+    @Mapping(target = "passwordChangedAt", source = "credential.passwordChangedAt")
+    CredentialSummaryDto toSummaryDto(Credential credential, ItemDetails details);
 }

@@ -17,7 +17,9 @@ import java.util.List;
 public interface AuditLogMapper {
 
     @Mapping(target = "action", expression = "java(auditLog.getAction().name())")
-    @Mapping(target = "purpose", expression = "java(auditLog.getCredential() != null ? auditLog.getCredential().getPurpose() : null)")
+    // Item titles are encrypted and the audit log never sets credential_id, so there is no
+    // title to show here; the DTO field stays for API compatibility.
+    @Mapping(target = "purpose", ignore = true)
     AuditLogDto toDto(AuditLog auditLog);
 
     List<AuditLogDto> toDtoList(List<AuditLog> logs);

@@ -144,12 +144,15 @@ Profiles keep vaults apart inside Kavach. They do not protect the files from som
 same Windows (or macOS/Linux) login: that person can open `~/.kavach/profiles/` and copy,
 replace or delete any profile's folder.
 
-- **Still protected in a copied folder:** passwords, secure-note text, documents and the
-  authenticator secret. They are encrypted, and opening them needs that profile's master
-  password. A copy can be attacked by guessing offline, with no lockout, so use a strong one.
-- **Readable in a copied folder:** item titles, usernames, website addresses, tags, dates and
-  the notes field on password entries. These are not encrypted in the database. Do not put
-  secrets in the notes field; use a secure note.
+- **Still protected in a copied folder:** passwords, secure notes, item titles, usernames,
+  website addresses, tags, the notes field, documents and the authenticator secret. They are
+  encrypted, and opening them needs that profile's master password. A copy can be attacked by
+  guessing offline, with no lockout, so use a strong one.
+- **Readable in a copied folder:** how many items there are, which are notes, which are
+  favourites, and when each was created or changed. Not which accounts they are.
+- **Before 1.9.0** titles, usernames, website addresses, tags and notes were stored as plain
+  text. The first unlock after upgrading encrypts them and rewrites the database file. Backups
+  and copies made earlier still contain them (see [docs/BACKUP.md](docs/BACKUP.md)).
 - **Deletion:** only a backup helps. Keep it somewhere the other person cannot change.
 
 For real separation, give each person their own login on the computer. Each login then has its

@@ -235,6 +235,9 @@ All errors return RFC 7807 `ProblemDetail` from `GlobalExceptionHandler` (`@Cont
 SQLite (`kavach.db`) with WAL mode (`PRAGMA journal_mode=WAL`) enabled at init to prevent read/write locking. Schema versioned with Liquibase.
 
 Tables: `vault_user`, `credential`, `document`, `audit_log`, `app_config`.
+Item titles, usernames, URLs, notes and tags are encrypted per item (`credential.details_encrypted`,
+under the item DEK); duplicate titles are refused via `credential.title_mac` (docs/ENCRYPTION.md
+"Item text"). `credential_plain` holds pre-1.9.0 text only until the first unlock converts it.
 
 Encrypted document files live beside the database in
 `~/.kavach/profiles/<name>/documents/<fileId>.kvdoc` (orphans quarantined in
@@ -250,7 +253,7 @@ SMTP credentials and port config live in `app_config` (encrypted with master key
 - OWASP Dependency-Check is NOT yet in the Maven build (no pom contains it). Planned as a follow-up, gated to fail on CVSS >= 7.
 - Secrets (`byte[]`/`char[]`) must be zeroed after use — verify `SessionKeyStore.clear()` is called on every exit path (logout, lock, shutdown hook).
 - TOTP validation uses the samstevens library via `TotpService.isValidCode()` — never compare TOTP codes with `String.equals()`.
-- Every value encrypted directly under the master key must be re-wrapped in `AuthService.changePassword`, in one `@Transactional` unit: credential DEKs, document DEKs, `vault_user.totp_secret_encrypted`. A feature that adds another such value must re-wrap it there and extend the real-crypto test. The method holds the `MasterKeyLock` write lock (taken before the transaction); uploads, renames and credential create/update hold the read lock.
+- Every value encrypted directly under the master key must be re-wrapped in `AuthService.changePassword`, in one `@Transactional` unit: credential DEKs, document DEKs, `vault_user.totp_secret_encrypted`, `vault_user.title_key_encrypted` (item text is under the item DEKs, so it is not re-wrapped). A feature that adds another such value must re-wrap it there and extend the real-crypto test. The method holds the `MasterKeyLock` write lock (taken before the transaction); uploads, renames and credential create/update hold the read lock.
 - Security headers set by `SecurityHeadersFilter`: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` (every response: the browser's disk cache would otherwise keep item lists in plain text), `CSP: default-src 'self'; style-src 'self' 'nonce-<per-request>'; img-src 'self' blob:; object-src 'none'; connect-src 'self' https://api.github.com`
   (the GitHub entry is for the update check only; never add `unsafe-eval`/`unsafe-inline`/
   `wasm-unsafe-eval`). `img-src blob:` is for the document image viewer and `object-src 'none'`
@@ -456,7 +459,7 @@ docs/ARCHITECTURE.md s11, docs/BACKUP.md.
   screen, profile in the status bar, `document.title` "Kavach - <name>"; expiry-reminder
   localStorage settings keyed by vaultId; Settings shows the effective backup
   folder; lock-screen hint for a second person. README "What profiles protect" lists what is
-  not encrypted (Planned "Encrypt item titles...").
+  not encrypted (titles and the rest were encrypted in 1.9.0).
 
 ### Released in v1.8.0
 
@@ -471,6 +474,25 @@ the vault that made it, until the next master-password change. Design:
   the password, so without a code an unlocked vault could be read in full.
 - **Documents are not included** (owner decision); the dialog points to backups.
 - Favourites and password age survive an import. Audit: `VAULT_EXPORTED`, `VAULT_IMPORTED`.
+
+### Unreleased (next release, 1.9.0)
+
+**Item titles, usernames, URLs, notes and tags encrypted** (owner request 2026-12-12; design
+`docs/notes/item-encryption-plan.md`, docs/ENCRYPTION.md "Item text", docs/BACKUP.md). Also
+`Cache-Control: no-store` on every response (#82).
+
+- One JSON blob per item under its DEK; duplicate titles via HMAC with a per-vault title key
+  (re-wrapped by changePassword). Changeset 014 moves old text to `credential_plain`; the first
+  unlock converts it (one transaction, 503 + retry on failure), then VACUUM + checkpoint.
+- Owner decisions: old backups rotate out, not deleted; one-way upgrade (1.8.0 fails safely
+  on a converted vault); rows whose DEK is already broken stay plain; type, favourite, dates
+  and count stay plain.
+- Startup backup postponed while held rows exist and the vault was never unlocked since the
+  upgrade; the next unlock runs it.
+- Lock screen shows the server's message for failures other than a wrong password.
+- Release notes must say: the upgrade is one-way (back up first; old versions cannot read the
+  converted vault), old backups still hold item names until they rotate out, unlock once after
+  upgrading.
 
 ## Planned Features (in priority order)
 
@@ -490,23 +512,7 @@ Details in docs/ARCHITECTURE.md sections 8-9.
   `npm ci` rejects the lockfile (in kavach-frontend, Bash:
   `PATH="$PWD/node:$PATH" node node/node_modules/npm/bin/npm-cli.js install`).
 
-### 1. Encrypt item titles, usernames, URLs and notes -- in progress
-`credential.purpose`, `username`, `url`, `notes` and `tags` are plain columns in `kavach.db`
-(passwords and secure-note bodies are encrypted), so anyone who can copy the file can see which
-accounts exist. Found 2026-12-07 while discussing profiles on a shared Windows login; README
-"What profiles protect" documents it. Needs a design first: search, sorting and the unique
-purpose constraint (409) rely on plain text; existing rows can only be migrated after unlock,
-when the key is available; new values under the master key must be re-wrapped in
-`changePassword`; backups made before the change keep the plain text.
-Design approved 2026-12-15: `docs/notes/item-encryption-plan.md`. One blob per item under its
-DEK, duplicate titles via a keyed HMAC, conversion on first unlock, then VACUUM + checkpoint.
-Owner decisions: old backups are left to rotate out (not deleted); the upgrade is one-way
-(v1.8.0 fails safely on a converted vault); items whose DEK is already broken stay plain;
-type, favourite, dates and item count stay plain. Three PRs: Cache-Control no-store (alone),
-encryption + conversion, then scrub / backup gate / lock-screen message / docs; release only
-after the third.
-
-### 2. Code signing for Kavach.exe -- required before sharing the download
+### 1. Code signing for Kavach.exe -- required before sharing the download
 Windows Smart App Control blocks the unsigned jpackage launcher whenever the release zip
 is browser-downloaded (Mark-of-the-Web; CodeIntegrity events 3077/3033). Locally built
 copies run. The bundled Java DLLs are already Eclipse-signed; only `Kavach.exe` needs it,
@@ -516,18 +522,18 @@ publisher "SignPath Foundation", approval not guaranteed). Deferred (owner, 2026
 is for the owner's household only, so nobody downloads it through a browser. Revisit before
 sharing it more widely; whether the owner is in the US/Canada is still open.
 
-### 3. OWASP Dependency-Check in CI
+### 2. OWASP Dependency-Check in CI
 Dependabot cannot see versions managed by the Spring Boot BOM (Spring, Tomcat, Jackson,
 Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. Add
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 4. Possibly dead email-OTP code
+### 3. Possibly dead email-OTP code
 `otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
 exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
 dependency. Check reachability, then remove in its own PR.
 
-### 5. Browser Extension
+### 4. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
 closer to a separate project than a feature.
 
@@ -546,17 +552,17 @@ Four problems to solve before any of that matters:
    detection genuinely hard.
 4. **Publishing.** Chrome Web Store ($5 one-off), Firefox Add-ons (free); both review.
 
-### 6. macOS Build
+### 5. macOS Build
 jpackage produces a `.dmg` by default. No Mac needed: GitHub-hosted macOS runners are free
 for this public repo, so add a `macos-latest` job to `release.yml` and attach
 `Kavach-vX.Y.Z-macos.dmg`. Code signing via Apple Developer ID certificate is required to
 avoid Gatekeeper blocking.
 
-### 7. Linux Build
+### 6. Linux Build
 jpackage produces a `.deb` (requires `dpkg-dev`) or `.rpm` (requires `rpm-build`). As with
 macOS, add an `ubuntu-latest` job to `release.yml` and attach the package.
 
-### 8. Playwright UI tests
+### 7. Playwright UI tests
 Owner interest (2026-12-04), not yet scheduled. The README screenshot harness in
 `kavach-frontend/e2e/` already starts the jar on a throwaway vault, seeds demo data and
 produces TOTP codes (`e2e/support/`). UI tests would be a second Playwright project beside

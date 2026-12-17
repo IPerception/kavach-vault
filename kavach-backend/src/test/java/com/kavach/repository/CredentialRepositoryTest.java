@@ -57,34 +57,35 @@ class CredentialRepositoryTest {
 
     @Test
     void save_andFindAllByUser() {
-        credentialRepository.save(buildCredential(user, "Gmail"));
-        credentialRepository.save(buildCredential(user, "GitHub"));
+        credentialRepository.save(buildCredential(user, mac(1)));
+        credentialRepository.save(buildCredential(user, mac(2)));
 
         List<Credential> found = credentialRepository.findAllByUser(user);
 
         assertThat(found).hasSize(2);
-        assertThat(found).extracting(Credential::getPurpose)
-                .containsExactlyInAnyOrder("Gmail", "GitHub");
+        assertThat(found).extracting(c -> c.getTitleMac()[0])
+                .containsExactlyInAnyOrder((byte) 1, (byte) 2);
     }
 
     @Test
-    void findByUserAndPurpose_returnsMatchingCredential() {
-        credentialRepository.save(buildCredential(user, "Gmail"));
+    void duplicateTitleMac_forSameUser_throwsDataIntegrityViolation() {
+        credentialRepository.saveAndFlush(buildCredential(user, mac(1)));
 
-        assertThat(credentialRepository.findByUserAndPurpose(user, "Gmail")).isPresent();
-        assertThat(credentialRepository.findByUserAndPurpose(user, "GitHub")).isEmpty();
-    }
-
-    @Test
-    void duplicatePurpose_forSameUser_throwsDataIntegrityViolation() {
-        credentialRepository.saveAndFlush(buildCredential(user, "Gmail"));
-
-        assertThatThrownBy(() -> credentialRepository.saveAndFlush(buildCredential(user, "Gmail")))
+        assertThatThrownBy(() -> credentialRepository.saveAndFlush(buildCredential(user, mac(1))))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
-    void samePurpose_forDifferentUsers_isAllowed() {
+    void rowsNotYetConverted_haveNoTitleMac_andDoNotCollide() {
+        // Until ItemTextConversion has run, title_mac is NULL; SQLite treats NULLs as distinct.
+        credentialRepository.saveAndFlush(buildCredential(user, null));
+        credentialRepository.saveAndFlush(buildCredential(user, null));
+
+        assertThat(credentialRepository.count()).isEqualTo(2);
+    }
+
+    @Test
+    void sameTitleMac_forDifferentUsers_isAllowed() {
         VaultUser otherUser = userRepository.saveAndFlush(VaultUser.builder()
                 .username("other")
                 .masterPasswordHash("$2a$12$otherhash")
@@ -93,17 +94,22 @@ class CredentialRepositoryTest {
                 .createdAt(LocalDateTime.now())
                 .build());
 
-        credentialRepository.saveAndFlush(buildCredential(user, "Gmail"));
-        credentialRepository.saveAndFlush(buildCredential(otherUser, "Gmail"));
+        credentialRepository.saveAndFlush(buildCredential(user, mac(1)));
+        credentialRepository.saveAndFlush(buildCredential(otherUser, mac(1)));
 
         assertThat(credentialRepository.count()).isEqualTo(2);
     }
 
-    private Credential buildCredential(VaultUser owner, String purpose) {
+    private static byte[] mac(int first) {
+        byte[] mac = new byte[32];
+        mac[0] = (byte) first;
+        return mac;
+    }
+
+    private Credential buildCredential(VaultUser owner, byte[] titleMac) {
         return Credential.builder()
                 .user(owner)
-                .purpose(purpose)
-                .username("john@example.com")
+                .titleMac(titleMac)
                 .credentialType("PASSWORD")
                 .favourite(false)
                 .encryptedPassword(new byte[]{1, 2, 3})

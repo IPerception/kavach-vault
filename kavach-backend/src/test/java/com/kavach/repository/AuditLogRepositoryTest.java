@@ -51,8 +51,6 @@ class AuditLogRepositoryTest {
 
         credential = credentialRepository.saveAndFlush(Credential.builder()
                 .user(user)
-                .purpose("Gmail")
-                .username("john@example.com")
                 .credentialType("PASSWORD")
                 .favourite(false)
                 .encryptedPassword(new byte[]{1, 2, 3})
@@ -91,7 +89,7 @@ class AuditLogRepositoryTest {
         AuditLog saved = auditLogRepository.save(event);
 
         assertThat(saved.getCredential()).isNotNull();
-        assertThat(saved.getCredential().getPurpose()).isEqualTo("Gmail");
+        assertThat(saved.getCredential().getId()).isEqualTo(credential.getId());
     }
 
     @Test

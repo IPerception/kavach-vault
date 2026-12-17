@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!--
+        TEST ONLY. The schema of a v1.8.0 vault: every changeset up to and including
+        010-add-documents.xml, and nothing after. ItemTextConversionMigrationTest builds a database
+        from this, fills it with plain-text items, and only then lets the application start with
+        the real master changelog, so changeset 014 runs against data exactly as an upgrading
+        user's database has it. (A changeset's identity includes the file path it was included
+        from, and these are the same paths the real master uses, so 014 is the only one left.)
+    -->
+    <include file="db/changelog/002-schema.xml"/>
+    <include file="db/changelog/003-drop-iv-column.xml"/>
+    <include file="db/changelog/004-add-totp-secret.xml"/>
+    <include file="db/changelog/005-add-url-notes.xml"/>
+    <include file="db/changelog/006-add-tags.xml"/>
+    <include file="db/changelog/007-add-credential-type.xml"/>
+    <include file="db/changelog/008-add-favourite.xml"/>
+    <include file="db/changelog/009-add-password-changed-at.xml"/>
+    <include file="db/changelog/010-add-documents.xml"/>
+
+</databaseChangeLog>

@@ -10,6 +10,20 @@ import { Input } from '../components/ui/Input'
 import { Button } from '../components/ui/Button'
 import { rememberedUsername, rememberUsername, useVaultStatus } from '../lib/rememberedUser'
 
+const FALLBACK_MESSAGE = 'Could not unlock. Try again.'
+
+/**
+ * Only a 401 means the password was wrong. Other failures (503 while the vault upgrade could not
+ * finish, 429 lockout) carry their explanation in the ProblemDetail `detail`; without a response
+ * (network error) or a detail there is only the generic message.
+ */
+function unlockErrorMessage(err: unknown): string {
+  const response = (err as { response?: { status?: number; data?: { detail?: unknown } } } | null)?.response
+  if (response?.status === 401) return 'Incorrect password'
+  const detail = response?.data?.detail
+  return typeof detail === 'string' && detail ? detail : FALLBACK_MESSAGE
+}
+
 export function LockScreen() {
   const navigate = useNavigate()
   const { unlock } = useKavachStore()
@@ -43,8 +57,8 @@ export function LockScreen() {
       unlock()
       navigate('/dashboard')
     },
-    onError: () => {
-      setError('masterPassword', { message: 'Incorrect password' })
+    onError: (err) => {
+      setError('masterPassword', { message: unlockErrorMessage(err) })
     },
   })
 

@@ -1,5 +1,6 @@
 package com.kavach.auth;
 
+import com.kavach.credential.ItemTextConversion;
 import com.kavach.crypto.EncryptionService;
 import com.kavach.crypto.KeyDerivationService;
 import com.kavach.crypto.MasterKeyLock;
@@ -42,6 +43,7 @@ public class AuthService {
     private final DocumentRepository documentRepository;
     private final MasterKeyLock masterKeyLock;
     private final TransactionTemplate transactionTemplate;
+    private final ItemTextConversion itemTextConversion;
 
     public AuthService(VaultUserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -52,7 +54,9 @@ public class AuthService {
                        EncryptionService encryptionService,
                        DocumentRepository documentRepository,
                        MasterKeyLock masterKeyLock,
-                       TransactionTemplate transactionTemplate) {
+                       TransactionTemplate transactionTemplate,
+                       ItemTextConversion itemTextConversion) {
+        this.itemTextConversion = itemTextConversion;
         this.masterKeyLock = masterKeyLock;
         this.transactionTemplate = transactionTemplate;
         this.documentRepository = documentRepository;
@@ -76,6 +80,8 @@ public class AuthService {
                 .masterPasswordHash(passwordEncoder.encode(request.getPassword()))
                 .pbkdf2Salt(salt)
                 .createdAt(LocalDateTime.now())
+                // Nothing was ever stored in plain columns, so there is nothing to scrub.
+                .plaintextScrubbed(true)
                 .build();
         userRepository.save(user);
     }
@@ -91,7 +97,12 @@ public class AuthService {
 
         byte[] keyBytes = keyDerivationService.deriveKey(request.getPassword(), user.getPbkdf2Salt());
         try {
-            sessionKeyStore.startSession(new SecretKeySpec(keyBytes, "AES"));
+            SecretKey masterKey = new SecretKeySpec(keyBytes, "AES");
+            // A vault from before item text was encrypted is converted here, with the password
+            // just verified and before any session exists. If it fails nothing was changed, no
+            // session starts and no LOGIN_FAILED is recorded: the password was right.
+            itemTextConversion.convertPending(user.getId(), masterKey);
+            sessionKeyStore.startSession(masterKey);
         } finally {
             Arrays.fill(keyBytes, (byte) 0);
         }
@@ -130,7 +141,8 @@ public class AuthService {
 
     /**
      * Every value encrypted directly under the master key is re-wrapped here in ONE
-     * transaction: credential DEKs, document DEKs and the TOTP secret. A feature that adds
+     * transaction: credential DEKs, document DEKs, the TOTP secret and the item-title key.
+     * (Item text and titles are under the item DEKs, so they are not touched.) A feature that adds
      * another such value must re-wrap it here and extend the real-crypto test.
      *
      * The master-key write lock is taken first and the transaction opened inside it: uploads
@@ -196,6 +208,18 @@ public class AuthService {
                     user.setTotpSecretEncrypted(encryptionService.encrypt(totpSecret, newMasterKey));
                 } finally {
                     Arrays.fill(totpSecret, (byte) 0);
+                }
+            }
+
+            // So is the key that makes the title MACs (VaultUser.titleKeyEncrypted): only its
+            // wrapping changes, never the key, so the stored MACs stay valid.
+            byte[] titleKeyEncrypted = user.getTitleKeyEncrypted();
+            if (titleKeyEncrypted != null) {
+                byte[] titleKey = encryptionService.decrypt(titleKeyEncrypted, oldMasterKey);
+                try {
+                    user.setTitleKeyEncrypted(encryptionService.encrypt(titleKey, newMasterKey));
+                } finally {
+                    Arrays.fill(titleKey, (byte) 0);
                 }
             }
 

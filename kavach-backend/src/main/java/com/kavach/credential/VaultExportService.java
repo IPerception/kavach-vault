@@ -73,6 +73,7 @@ public class VaultExportService {
     private final VaultUserRepository userRepository;
     private final CredentialService credentialService;
     private final EncryptionService encryptionService;
+    private final ItemDetailsCipher itemDetailsCipher;
     private final KeyDerivationService keyDerivationService;
     private final SessionKeyStore sessionKeyStore;
     private final TotpService totpService;
@@ -84,6 +85,7 @@ public class VaultExportService {
                               VaultUserRepository userRepository,
                               CredentialService credentialService,
                               EncryptionService encryptionService,
+                              ItemDetailsCipher itemDetailsCipher,
                               KeyDerivationService keyDerivationService,
                               SessionKeyStore sessionKeyStore,
                               TotpService totpService,
@@ -94,6 +96,7 @@ public class VaultExportService {
         this.userRepository = userRepository;
         this.credentialService = credentialService;
         this.encryptionService = encryptionService;
+        this.itemDetailsCipher = itemDetailsCipher;
         this.keyDerivationService = keyDerivationService;
         this.sessionKeyStore = sessionKeyStore;
         this.totpService = totpService;
@@ -176,17 +179,25 @@ public class VaultExportService {
         byte[] pw = null;
         CharBuffer chars = null;
         try {
-            pw = encryptionService.decrypt(c.getEncryptedPassword(), encryptionService.bytesToKey(dek));
+            SecretKey dekKey = encryptionService.bytesToKey(dek);
+            pw = encryptionService.decrypt(c.getEncryptedPassword(), dekKey);
             chars = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(pw));
+            // The item text opens under the same DEK as the password. An item still waiting in
+            // credential_plain (its key never opened) cannot get this far: its DEK fails above.
+            ItemDetails details = c.getDetailsEncrypted() != null
+                    ? itemDetailsCipher.open(c.getDetailsEncrypted(), dekKey)
+                    : credentialService.heldDetails(c)
+                            .orElseThrow(() -> new CryptoException("Item text is not available"));
 
             gen.writeStartObject();
-            gen.writeStringProperty("purpose", c.getPurpose());
-            gen.writeStringProperty("username", c.getUsername());
+            gen.writeStringProperty("purpose", details.title());
+            gen.writeStringProperty("username", details.username());
             gen.writeName("password");
             gen.writeString(chars.array(), chars.arrayOffset() + chars.position(), chars.remaining());
-            gen.writeStringProperty("url", c.getUrl());
-            gen.writeStringProperty("notes", c.getNotes());
-            gen.writeStringProperty("tags", c.getTags());
+            gen.writeStringProperty("url", details.url());
+            gen.writeStringProperty("notes", details.notes());
+            // The file format is unchanged: tags stay one comma-joined string, null when none.
+            gen.writeStringProperty("tags", details.tags().isEmpty() ? null : String.join(",", details.tags()));
             gen.writeStringProperty("credentialType", c.getCredentialType());
             gen.writeBooleanProperty("favourite", c.isFavourite());
             gen.writeStringProperty("passwordChangedAt",

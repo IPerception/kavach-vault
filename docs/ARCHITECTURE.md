@@ -338,7 +338,9 @@ CSS-first, no `tailwind.config.js`):
 ## 9. Per-row Password Strength: where the score comes from
 
 The vault list shows a strength chip per password, but the list endpoint
-(`GET /api/credentials`) never decrypts and never needs the master key. The chips come
+(`GET /api/credentials`) never decrypts a password. (Since 1.9.0 it does decrypt each item's
+title and details under the item DEK, so it needs the master key; see ENCRYPTION.md "Item
+text".) The chips come
 from the Health endpoint (`GET /api/credentials/health`), which decrypts each password in
 memory, scores it, zeroes the buffers and returns only `id`, score, label, duplicate flag
 and dates. The dashboard joins the two by id (`useVaultAttention`). While health is
@@ -346,8 +348,8 @@ loading or fails, the chips are simply absent; the list never waits for it.
 
 Rejected alternatives:
 
-- **Strength on the list DTO.** The list would depend on the session key and decrypt the
-  whole vault on every fetch, and five screens read that query.
+- **Strength on the list DTO.** The list would decrypt every password on every fetch, and
+  five screens read that query.
 - **Score stored at save time.** It would write "this account's password is weak" into
   `kavach.db` and every rolling backup, readable by anyone holding the file. Existing rows
   would need a backfill, which needs the master key, so it could not be a Liquibase

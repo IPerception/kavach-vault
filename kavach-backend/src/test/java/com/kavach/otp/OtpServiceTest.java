@@ -67,7 +67,7 @@ class OtpServiceTest {
         masterKey = new SecretKeySpec(MASTER_KEY_BYTES, "AES");
 
         testCredential = Credential.builder()
-                .id(1L).user(testUser).purpose("Gmail").username("alice")
+                .id(1L).user(testUser)
                 .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
     }
@@ -113,7 +113,7 @@ class OtpServiceTest {
                 .masterPasswordHash("h").pbkdf2Salt(new byte[16])
                 .email("bob@example.com").createdAt(LocalDateTime.now()).build();
         Credential otherCredential = Credential.builder()
-                .id(1L).user(otherUser).purpose("Gmail").username("bob")
+                .id(1L).user(otherUser)
                 .encryptedPassword(new byte[60]).dekEncrypted(new byte[60])
                 .createdAt(LocalDateTime.now()).updatedAt(LocalDateTime.now()).build();
         when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
