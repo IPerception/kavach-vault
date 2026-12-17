@@ -25,9 +25,23 @@ More in [Screenshots](#screenshots).
 
 [Releases](https://github.com/IPerception/kavach-vault/releases/latest) have
 `Kavach-vX.Y.Z-windows-x64.zip` (bundles its own Java; unzip and run `Kavach.exe`) and
-`kavach-vX.Y.Z.jar` (needs Java 25: `java -jar kavach-vX.Y.Z.jar`). `Kavach.exe` is not yet
-code-signed, so Windows Smart App Control may block it when the zip comes from a browser
-download; the jar is not affected.
+`kavach-vX.Y.Z.jar` (needs Java 25: `java -jar kavach-vX.Y.Z.jar`).
+
+**Windows with Smart App Control on:** `Kavach.exe` is not code-signed yet, so Smart App
+Control blocks it, including copies you build yourself. Use the jar instead:
+
+- Typing `java -jar kavach-vX.Y.Z.jar` in a terminal works.
+- A desktop shortcut that points straight at `java.exe` or `javaw.exe` is blocked ("Dangerous
+  file extension from the web") when that Java was unpacked from a downloaded zip, because its
+  files keep Windows' internet mark. Start it through `cmd.exe` instead, with **Run** set to
+  **Minimized**:
+
+  ```
+  C:\Windows\System32\cmd.exe /c start "" "<java>\bin\javaw.exe" --enable-native-access=ALL-UNNAMED -jar "<folder>\kavach-vX.Y.Z.jar"
+  ```
+
+  A command window flashes briefly; Kavach keeps running with its tray icon. Add
+  `--profile=<name>` at the end to skip the profile picker.
 
 **Option 1 — Native installer (build it yourself)**
 
