@@ -600,6 +600,14 @@ produces TOTP codes (`e2e/support/`). UI tests would be a second Playwright proj
 `screenshots`.
 
 
+### 8. Penetration test
+Owner request 2026-12-17, not yet scheduled. Plan, set-up and checklist in docs/PENTEST.md:
+ZAP (automated) + Burp Suite Community (manual) + testssl.sh + Nmap, against a throwaway vault
+(`-Dkavach.data.dir`, ratelimit capacities raised), never a real profile. Open questions it
+raises: `CorsConfig` allows `http://localhost:5173` with credentials in the packaged app, and
+Swagger UI / `/api-docs` are public there. Findings go in its Results table, fixes via PRs.
+
+
 ## Dropped
 
 - **Automatic update check on load** -- replaced 2026-11-24 (#43) by a manual "Check for
