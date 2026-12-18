@@ -8,7 +8,7 @@
 
 ```mermaid
 graph TB
-    subgraph Browser["Browser (https://localhost:port)"]
+    subgraph Browser["Browser (https://kavach.localhost:port)"]
         direction TB
         React["React 19 + TypeScript"]
         Zustand["Zustand<br/>Lock state, color mode"]
@@ -25,7 +25,7 @@ graph TB
         SFL["StartupFailureLog<br/>logs/kavach.log"]
     end
 
-    subgraph SpringBoot["Spring Boot Backend (https://localhost:port)"]
+    subgraph SpringBoot["Spring Boot Backend (https://kavach.localhost:port)"]
         direction TB
         SC["Spring Security filter chain<br/>(section 5)"]
 
@@ -590,14 +590,14 @@ and `object-src 'none'`; workers fall under `default-src 'self'`.
 
 A profile is a separate vault for a different person on the same computer: its own master
 password, authenticator, keys, documents and backups. Profiles are not sections of one vault.
-There is no "default" profile and nothing is shared between profiles except the localhost
-TLS certificate.
+There is no "default" profile and nothing is shared between profiles except the TLS
+certificate.
 
 **Layout on disk:**
 
 ```
 ~/.kavach/
-  kavach.p12, tls.key, tls.lock    machine-wide: shared localhost certificate (tls.lock guards creating it)
+  kavach.p12, tls.key, tls.lock    machine-wide: shared TLS certificate (tls.lock guards creating it)
   profiles/<name>/                 one complete vault per profile (the "data folder")
     profile.properties             port=<preferred port>
     kavach.db, documents/, logs/, backup-destination.txt   as in section 10

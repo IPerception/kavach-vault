@@ -31,7 +31,7 @@ class SecondLaunchTest {
         int code = SecondLaunch.run(dataDir, new BrowserOpener(true, opened::add), out);
 
         assertThat(code).isZero();
-        assertThat(opened).containsExactly(URI.create("https://localhost:8090"));
+        assertThat(opened).containsExactly(URI.create("https://kavach.localhost:8090"));
     }
 
     @Test
@@ -41,7 +41,7 @@ class SecondLaunchTest {
         int code = SecondLaunch.run(dataDir, new BrowserOpener(true, uri -> false), out);
 
         assertThat(code).isZero();
-        assertThat(captured.toString()).contains("https://localhost:8080");
+        assertThat(captured.toString()).contains("https://kavach.localhost:8080");
     }
 
     @Test
@@ -78,6 +78,6 @@ class SecondLaunchTest {
 
         assertThat(code).isZero();
         assertThat(slept).hasSize(3);
-        assertThat(opened).containsExactly(URI.create("https://localhost:8080"));
+        assertThat(opened).containsExactly(URI.create("https://kavach.localhost:8080"));
     }
 }

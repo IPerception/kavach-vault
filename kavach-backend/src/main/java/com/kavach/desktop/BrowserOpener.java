@@ -39,16 +39,16 @@ public class BrowserOpener {
     }
 
     /**
-     * The address shown to the user: localhost instead of 127.0.0.1. It matches the
-     * certificate's name (CN=localhost), the docs, and the certificate exception browsers
-     * already saved for localhost. Browsers fall back from ::1 to 127.0.0.1, where Kavach
-     * listens. kavach.port keeps 127.0.0.1 for scripts and Node, which may not fall back.
+     * The address shown to the user: kavach.localhost instead of 127.0.0.1. Browsers resolve
+     * *.localhost to the loopback address themselves, and the certificate carries the name
+     * (it also lists localhost, 127.0.0.1 and ::1). kavach.port keeps 127.0.0.1 for scripts
+     * and Node, which may not resolve *.localhost.
      */
     static String forBrowser(String url) {
-        return url.replaceFirst("^(https?://)127\\.0\\.0\\.1([:/]|$)", "$1localhost$2");
+        return url.replaceFirst("^(https?://)127\\.0\\.0\\.1([:/]|$)", "$1kavach.localhost$2");
     }
 
-    /** True when the browser was asked to open url (shown with localhost as the host). */
+    /** True when the browser was asked to open url (shown with kavach.localhost as the host). */
     public boolean open(String address) {
         String url = forBrowser(address);
         if (!enabled) {
