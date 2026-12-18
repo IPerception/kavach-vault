@@ -8,60 +8,107 @@
 
 ```mermaid
 graph TB
-    subgraph Browser["Browser (localhost:port)"]
+    subgraph Browser["Browser (https://localhost:port)"]
         direction TB
         React["React 19 + TypeScript"]
-        Zustand["Zustand\nAuth / Lock State"]
-        RQ["TanStack Query\nServer State & Caching"]
-        RHF["React Hook Form + Zod\nInput Validation"]
+        Zustand["Zustand<br/>Lock state, color mode"]
+        RQ["TanStack Query<br/>Server state and caching"]
+        RHF["React Hook Form + Zod<br/>Input validation"]
     end
 
-    subgraph SpringBoot["Spring Boot Backend (localhost:port)"]
+    subgraph Desktop["Start-up and desktop (before and beside Spring)"]
         direction TB
-        SC["Spring Security Filter Chain"]
+        PS["ProfileSelection + ProfilePicker<br/>--profile, --new-profile, Swing picker"]
+        IL["InstanceLock + SecondLaunch<br/>one process per profile"]
+        PORT["PortSelector<br/>writes kavach.port"]
+        DI["DesktopIntegration + KavachTray<br/>browser, tray: Open, Lock, Switch profile, Exit"]
+        SFL["StartupFailureLog<br/>logs/kavach.log"]
+    end
 
-        subgraph Controllers["API Layer"]
-            AC["AuthController"]
-            CC["CredentialController"]
+    subgraph SpringBoot["Spring Boot Backend (https://localhost:port)"]
+        direction TB
+        SC["Spring Security filter chain<br/>(section 5)"]
+
+        subgraph Controllers["API layer"]
+            AC["AuthController<br/>/api/auth: register, login, logout,<br/>status, change-password, totp"]
+            CC["CredentialController<br/>/api/credentials: CRUD, notes, health,<br/>breach-check, export, import, import-csv"]
+            OC["OtpController<br/>POST /api/credentials/id/reveal"]
+            DC["DocumentController<br/>/api/documents"]
+            BC["BackupController<br/>/api/settings/backup"]
             ALC["AuditLogController"]
         end
 
-        subgraph Services["Service Layer"]
+        subgraph Services["Service layer"]
             AS["AuthService"]
             CS["CredentialService"]
-            OS["OtpService"]
-            NS["NotificationStrategy\n(Email / TOTP)"]
+            OS["OtpService<br/>(reveal)"]
+            TS["TotpService<br/>codes, replay and failure limits"]
+            DS["DocumentService"]
+            VES["VaultExportService<br/>export v2 with its own password"]
+            CSV["CsvImportService"]
+            HIBP["HibpService<br/>k-anonymity breach check"]
+            BS["BackupService<br/>VACUUM INTO + documents mirror"]
+            ITC["ItemTextConversion<br/>one-time upgrade at unlock"]
         end
 
-        subgraph Crypto["Encryption Engine"]
-            SKS["SessionKeyStore\nMaster Key in memory"]
-            ES["EncryptionService\nAES-256-GCM Facade"]
-            KDS["KeyDerivationService\nPBKDF2WithHmacSHA256"]
+        subgraph Crypto["Encryption engine"]
+            SKS["SessionKeyStore<br/>master key + session id in memory"]
+            ES["EncryptionService<br/>AES-256-GCM facade"]
+            KDS["KeyDerivationService<br/>PBKDF2WithHmacSHA256"]
+            MKL["MasterKeyLock<br/>read / write lock"]
         end
 
-        AuditPub["ApplicationEventPublisher\nAudit Observer"]
-        MapStruct["MapStruct Mappers\nEntity ↔ DTO"]
+        AuditPub["ApplicationEventPublisher<br/>AuditEvent"]
+        AuditL["AuditLogListener"]
+        MapStruct["MapStruct mappers<br/>Entity to DTO"]
     end
 
-    subgraph Storage["Local Storage (on disk)"]
-        SQLite["SQLite — kavach.db\nvault_user · credential\naudit_log · app_config"]
-        Backups["Backups at the chosen destination\nkavach-backup-{timestamp}.db\n(VACUUM INTO, newest 5 kept)"]
+    subgraph Profile["Profile data folder: ~/.kavach/profiles/name/"]
+        SQLite["SQLite kavach.db<br/>vault_user, credential, credential_plain,<br/>document, audit_log, app_config"]
+        Docs["documents/*.kvdoc<br/>encrypted files (section 10)"]
+        Files["profile.properties, logs/, kavach.port,<br/>kavach.lock, backup-destination.txt"]
     end
 
-    SMTP["SMTP Server\n(External)"]
+    TLS["~/.kavach (shared)<br/>kavach.p12, tls.key, tls.lock"]
+    Backups["Backup destination, per profile folder<br/>kavach-backup-timestamp.db (newest 5)<br/>kavach-vault-id.txt, kavach-documents/"]
+    PwnedAPI["api.pwnedpasswords.com<br/>(5-character hash prefix only)"]
+    GitHub["api.github.com<br/>(release check)"]
 
     React <-->|httpOnly JWT cookie| SC
+    React -.->|manual update check, on click| GitHub
     SC --> Controllers
     Controllers --> Services
     Controllers --> MapStruct
     Services --> Crypto
     Services --> AuditPub
+    AuditPub --> AuditL
+    AuditL -->|audit_log INSERT| SQLite
     Services --> SQLite
-    OS --> NS
-    NS -->|OTP email| SMTP
-    AuditPub -->|audit_log INSERT| SQLite
-    SQLite -.->|startup backup| Backups
+    DS --> Docs
+    HIBP --> PwnedAPI
+    BS -.->|startup and Back up now| Backups
+    SQLite -.-> BS
+    Docs -.-> BS
+    PS --> IL --> PORT
+    DI -->|Lock vault| AS
+    Desktop -.->|sets kavach.data.dir, kavach.profile| SpringBoot
+    TLS -.->|certificate| SpringBoot
 ```
+
+Notes on the diagram:
+
+- **Reveals use an authenticator app (TOTP), not email.** The reveal endpoint lives in the
+  `otp` package (`OtpController`, `OtpService`) for historical reasons, but `OtpService.reveal`
+  checks the code with `TotpService`. Nothing sends email: see section 6 for the unused
+  email code that is still in the repository.
+- **Outbound calls.** The server calls only `api.pwnedpasswords.com`, and only for the breach
+  check (a SHA-1 prefix of 5 characters, with padding). The update check is made by the
+  browser to `api.github.com`, only when "Check for updates" is clicked in Settings; that is
+  why the CSP has a `connect-src` entry for it (section 5).
+- **Profiles.** Each profile is its own process with its own data folder (section 11). Only
+  the TLS certificate is shared.
+- **`app_config`.** The table exists (`AppConfig` entity and repository), but no service reads
+  or writes it in the current code.
 
 ---
 
@@ -71,108 +118,146 @@ graph TB
 sequenceDiagram
     actor User
     participant FE as React Frontend
-    participant SEC as Spring Security
+    participant SEC as Filter chain
     participant Auth as AuthService
+    participant ITC as ItemTextConversion
     participant KDS as KeyDerivationService
     participant SKS as SessionKeyStore
     participant DB as SQLite
 
-    alt First Launch (no vault_user row)
-        FE->>User: Show Setup Wizard
-        User->>FE: Master password + email + SMTP
-        FE->>Auth: POST /api/auth/setup
-        Auth->>KDS: PBKDF2(password, newSalt, 600k iterations)
-        KDS-->>Auth: Master Key
-        Auth->>DB: INSERT vault_user (hash, salt, email)
-        Auth->>DB: INSERT app_config (SMTP, encrypted with Master Key)
+    alt First launch (no vault_user row)
+        FE->>User: Setup wizard
+        User->>FE: Username, email, master password
+        FE->>Auth: POST /api/auth/register
+        Auth->>DB: INSERT vault_user (bcrypt hash, new PBKDF2 salt)
         Auth-->>FE: 201 Created
+        FE->>SEC: POST /api/auth/login (the wizard signs in right away)
+        FE->>SEC: POST /api/auth/totp/setup
+        SEC-->>FE: secret + QR code URI (email is the account label)
+        User->>FE: Scans QR, enters first 6-digit code
+        FE->>SEC: POST /api/auth/totp/confirm
+        Note over SEC: TotpService stores the secret wrapped under the master key
     end
 
-    User->>FE: Enter master password
-    FE->>SEC: POST /api/auth/login {password}
-    SEC->>Auth: forward
-    Auth->>DB: SELECT vault_user (hash, salt)
-    Auth->>KDS: PBKDF2(password, salt, 600k iterations)
-    KDS-->>Auth: Master Key (byte[])
-    Auth->>Auth: Verify hash — constant-time compare
+    User->>FE: Username + master password
+    FE->>SEC: POST /api/auth/login
+    SEC->>SEC: RateLimitFilter: 5 login POSTs per IP per 15 min
+    SEC->>Auth: login(request, ip)
+    Auth->>DB: SELECT vault_user by username
+    Auth->>Auth: bcrypt matches(password, hash)
 
-    alt Invalid password
-        Auth->>Auth: Increment fail counter (Bucket4j)
+    alt Unknown user or wrong password
+        Auth->>DB: audit LOGIN_FAILED (wrong password only)
         Auth-->>FE: 401 Unauthorized
-        Note over Auth: After 5 failures → 15-min lockout
     end
 
-    Auth->>SKS: storeKey(masterKey)
-    Auth->>Auth: Issue JWT (HS256, 10 min, httpOnly + SameSite=Strict cookie)
-    Auth-->>FE: 200 OK + Set-Cookie: jwt
-    FE->>FE: Zustand: status = unlocked
-    Note over FE: InactivityWatcher starts 10-min countdown
+    Auth->>KDS: PBKDF2(password, salt, 600k iterations)
+    KDS-->>Auth: Master key (byte[], zeroed after use)
+    Auth->>ITC: convertPending(userId, masterKey)
 
-    alt User idle 10 min
+    alt Conversion of pre-1.9.0 item text fails
+        ITC-->>FE: 503 (VaultUpgradeException), nothing changed, no session
+    end
+
+    Auth->>SKS: startSession(masterKey) - new random session id (sid)
+    Auth->>DB: audit LOGIN
+    Auth-->>FE: 200 OK + Set-Cookie kavach-token-profile (JWT: HS256, 10 min, sid claim)
+    FE->>FE: Zustand: status = unlocked
+
+    Note over SEC: Every later request: JwtAuthFilter checks the sid against SessionKeyStore and re-issues the cookie (sliding 10 min)
+
+    alt User idle 10 min (useInactivityWatcher)
         FE->>SEC: POST /api/auth/logout
-        SEC->>Auth: forward
-        Auth->>SKS: clear() — zeros byte[], nulls reference
-        Auth-->>FE: 200 OK + Clear-Cookie
+        SEC->>Auth: logout
+        Auth->>SKS: clear() - zero key, drop sid
+        Auth-->>FE: 200 OK + clear cookie
         FE->>FE: Zustand: status = locked
     end
 ```
 
+What the diagram does not show:
+
+- **One active unlock.** `SessionKeyStore.startSession` replaces the session id, so a token
+  from an earlier login (for example another browser) stops working at the next request.
+  Lock, logout and a restart drop the id too, and the signing key is random per start unless
+  `kavach.jwt.secret` is set. Changing the master password keeps the session id; the
+  controller still clears the cookie in that response.
+- **Lock paths.** The inactivity timer, the Lock button and the tray's "Lock vault" all end
+  in `AuthService.logout`, which only clears the store (no audit event). The tray calls it
+  directly; the browser's old cookie is then rejected by `JwtAuthFilter`, which clears it.
+- **Lock-out.** The login limit is a per-IP bucket: 5 login requests per 15 minutes, counted
+  whether or not they succeed (section 5). The separate per-user limit on authenticator codes
+  is in section 3.
+- **Unlock from a pre-1.9.0 vault** converts item text in one transaction before the session
+  starts, then scrubs the database file (docs/ENCRYPTION.md, "Item text").
+
 ---
 
-## 3. Credential Reveal Flow (OTP)
+## 3. Credential Reveal Flow (authenticator code)
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant FE as React Frontend
-    participant API as CredentialController
+    participant FE as React Frontend (OtpModal)
+    participant RL as RateLimitFilter
+    participant API as OtpController
     participant OS as OtpService
+    participant TS as TotpService
     participant ES as EncryptionService
     participant SKS as SessionKeyStore
     participant Pub as EventPublisher
-    participant Mail as SMTP
     participant DB as SQLite
 
-    User->>FE: Click "Reveal Password"
-    FE->>API: POST /api/credentials/{id}/request-otp
-    API->>OS: requestOtp(credentialId, userId)
+    User->>FE: Click "Reveal"
+    FE->>User: Ask for the 6-digit code from the authenticator app
+    User->>FE: Enter code
+    FE->>RL: POST /api/credentials/{id}/reveal {otp}
 
-    alt Too many OTP requests (>3 per 15 min)
-        OS-->>API: TooManyRequestsException
-        API-->>FE: 429 Too Many Requests
+    alt More than 10 code requests from the IP in 1 minute
+        RL-->>FE: 429 Too Many Requests (ProblemDetail)
     end
 
-    OS->>OS: OtpFactory — SecureRandom 6-digit code
-    OS->>OS: Store OtpEntry {code, expiry=+5min, attempts=0}
-    OS->>Mail: Send OTP email
-    API-->>FE: 200 OK
+    RL->>API: forward
+    API->>OS: reveal(id, code, username)
+    OS->>DB: SELECT credential (must belong to the user, else 404)
+    OS->>TS: isValidCode(code, username)
+    TS->>SKS: getKey() - master key
+    TS->>ES: decrypt(totp_secret_encrypted, masterKey)
 
-    FE->>FE: Show OtpModal (5-min countdown timer)
-    User->>FE: Enter OTP code
-    FE->>API: POST /api/credentials/{id}/reveal {otp}
-    API->>OS: validateOtp(credentialId, otp)
-    OS->>OS: MessageDigest.isEqual() — constant-time compare
-
-    alt Invalid or expired OTP
-        OS-->>API: InvalidOtpException
-        API-->>FE: 400 Bad Request (ProblemDetail)
+    alt 5 wrong codes in 5 minutes for this user
+        TS-->>FE: 429 (even for a correct code until the window passes)
     end
 
-    OS->>OS: Delete OtpEntry — single use
-    API->>DB: SELECT credential (encrypted_password, dek_encrypted, iv, salt)
-    API->>SKS: getKey() → Master Key
-    API->>ES: decrypt(dek_encrypted, masterKey, iv)
-    ES-->>API: DEK (byte[])
-    API->>ES: decrypt(encrypted_password, DEK, iv)
-    ES-->>API: Plaintext password (char[])
-    API->>Pub: publish(CredentialAccessedEvent — VIEW)
-    Pub->>DB: INSERT audit_log (async listener)
-    API-->>FE: 200 OK {password}
+    alt Code's 30 s time step is not newer than the last accepted one
+        TS-->>FE: 401 code CODE_ALREADY_USED (not counted as a failure)
+    end
 
-    FE->>FE: Display password (60s auto-vanish countdown)
-    Note over FE: ClipboardCopy auto-clears after 30s
-    FE->>FE: Auto-clear password from DOM after 60s
+    alt Wrong code
+        TS-->>OS: false
+        OS-->>FE: 401 Unauthorized (ProblemDetail)
+    end
+
+    TS-->>OS: true (time step recorded, failures reset)
+    OS->>SKS: getKey()
+    OS->>ES: decrypt(dek_encrypted, masterKey)
+    ES-->>OS: DEK
+    OS->>ES: decrypt(encrypted_password, DEK)
+    ES-->>OS: password bytes
+    OS->>Pub: AuditEvent VIEW
+    Pub->>DB: INSERT audit_log
+    OS-->>FE: 200 OK {password}
+
+    FE->>FE: Show password (60 s countdown, then cleared)
+    Note over FE: Copy to clipboard is cleared after 30 s (retried on the next click or key if the browser blocks it)
 ```
+
+- Codes are single use and the limits are in memory, per user, and reset on restart
+  (`TotpService`). They apply to every code in the app, not only reveals.
+- **Other places that take a code:** exporting the vault (`POST /api/credentials/export`),
+  and opening or downloading a document (`POST /api/documents/{id}/content` and `/download`).
+  They use the same `TotpService` and the same per-IP bucket. Details for documents are in
+  section 10; the export format is in docs/ENCRYPTION.md, "Export files".
+- Notes are revealed the same way (`credential_type = NOTE`); only the labels differ.
 
 ---
 
@@ -180,35 +265,62 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    MP(["Master Password\nchar[]"])
-    SALT(["PBKDF2 Salt\nrandom · stored in vault_user"])
-    KDS["KeyDerivationService\nPBKDF2WithHmacSHA256\n600,000 iterations"]
-    MK(["Master Key\nbyte[] — SessionKeyStore only\nzeroed on logout / lock"])
+    MP(["Master password<br/>char[]"])
+    SALT(["PBKDF2 salt<br/>random, vault_user.pbkdf2_salt"])
+    KDS["KeyDerivationService<br/>PBKDF2WithHmacSHA256<br/>600,000 iterations"]
+    MK(["Master key<br/>byte[] in SessionKeyStore only<br/>zeroed on logout, lock and shutdown"])
 
-    DEK_ENC(["Encrypted DEK\nstored in credential.dek_encrypted"])
-    IV1(["IV₁\nstored in credential"])
-    ES1["EncryptionService\nAES-256-GCM\ndecrypt DEK"]
-    DEK(["Per-Credential DEK\nbyte[] — ephemeral\nzeroed after use"])
+    CDEK(["Credential DEK<br/>credential.dek_encrypted"])
+    DDEK(["Document DEK<br/>document.dek_encrypted"])
+    TOTP(["TOTP secret<br/>vault_user.totp_secret_encrypted"])
+    TKEY(["Title key<br/>vault_user.title_key_encrypted"])
 
-    PW_ENC(["Encrypted Password\nstored in credential.encrypted_password"])
-    IV2(["IV₂\nstored in credential"])
-    ES2["EncryptionService\nAES-256-GCM\ndecrypt password"]
-    PW(["Plaintext Password\nchar[] — ephemeral\nauto-vanish 60s"])
+    PW(["Password or note body<br/>credential.encrypted_password"])
+    DET(["Item text as one JSON blob<br/>credential.details_encrypted<br/>title, username, URL, notes, tags"])
+    FILE(["Document file<br/>documents/fileId.kvdoc"])
+    DTITLE(["Document title<br/>document row"])
+    MAC(["title_mac<br/>HMAC-SHA256 of the title<br/>unique per user, blocks duplicate titles"])
+
+    EP(["Export password"])
+    EKDF["PBKDF2, own salt and iterations<br/>stored in the export file"]
+    EFILE(["Export file (format version 2)"])
 
     MP --> KDS
     SALT --> KDS
     KDS --> MK
 
-    MK --> ES1
-    DEK_ENC --> ES1
-    IV1 --> ES1
-    ES1 --> DEK
+    MK -->|"AES-256-GCM wrap"| CDEK
+    MK -->|"AES-256-GCM wrap"| DDEK
+    MK -->|"AES-256-GCM wrap"| TOTP
+    MK -->|"AES-256-GCM wrap"| TKEY
 
-    DEK --> ES2
-    PW_ENC --> ES2
-    IV2 --> ES2
-    ES2 --> PW
+    CDEK -->|"AES-256-GCM"| PW
+    CDEK -->|"AES-256-GCM"| DET
+    DDEK -->|"AES-256-GCM"| FILE
+    DDEK -->|"AES-256-GCM"| DTITLE
+    TKEY -->|"HMAC"| MAC
+
+    EP --> EKDF --> EFILE
 ```
+
+Every AES-256-GCM value is stored as one blob, `12-byte random IV | ciphertext | 16-byte tag`
+(`EncryptionService`), so there are no separate IV columns. The master password itself is
+never stored: `vault_user.master_password_hash` is a bcrypt hash used only to check it at
+login. Plaintext keys and passwords are `byte[]`/`char[]` and are zeroed after use (a few
+paths, such as the reveal response, still hand back a `String`).
+
+**Changing the master password** (`AuthService.changePassword`) takes the `MasterKeyLock`
+write lock, then re-wraps in one transaction every value encrypted directly under the master
+key: all credential DEKs, all document DEKs, the TOTP secret and the title key. It also sets
+a new salt and bcrypt hash. Item text, passwords, titles and `.kvdoc` files sit under the
+DEKs, so they are not touched, and the stored `title_mac` values stay valid. Uploads,
+renames and credential create/update hold the read lock, so nothing is wrapped under a key
+that is being replaced. A new feature that stores another value under the master key must be
+re-wrapped there.
+
+The export key is separate on purpose: an export opens in any Kavach vault with its password
+and does not depend on this vault's master key. Detail for all of the above:
+[ENCRYPTION.md](ENCRYPTION.md).
 
 ---
 
@@ -216,103 +328,149 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    REQ(["Incoming\nRequest"])
+    REQ(["Incoming<br/>request"])
 
-    F1["SecurityHeadersFilter\nX-Frame-Options: DENY\nX-Content-Type-Options: nosniff\nCSP: default-src 'self'"]
-    F2["RateLimitFilter\nBucket4j\nlogin + OTP endpoints"]
-    F3["JwtAuthFilter\nvalidate httpOnly cookie\nreject expired tokens"]
+    F1["SecurityHeadersFilter<br/>X-Frame-Options: DENY<br/>X-Content-Type-Options: nosniff<br/>Cache-Control: no-store<br/>CSP with per-request style nonce"]
+    F2["RateLimitFilter (Bucket4j, per IP, POST only)<br/>login: 5 per 15 min<br/>reveal, export, document content and download:<br/>10 per minute"]
+    F3["JwtAuthFilter<br/>cookie kavach-token-profile<br/>valid signature and not expired<br/>sid is the current unlock"]
 
-    CHECK{Route?}
+    CHECK{"Route?"}
 
-    PUBLIC["/api/auth/**\n(public)"]
-    PROTECTED["/api/**\n(protected)"]
+    PUBLIC["Public<br/>/api/auth/login, register,<br/>logout, status<br/>swagger-ui, api-docs<br/>everything outside /api (SPA, assets)"]
+    PROTECTED["Protected<br/>all other /api/**<br/>(includes change-password, totp/*)"]
 
-    VALID{Valid JWT?}
+    VALID{"Authenticated?"}
 
     CTRL["Controller"]
-    ERR(["401 Unauthorized\nProblemDetail"])
+    ERR(["401 Unauthorized<br/>ProblemDetail"])
+    LIM(["429 Too Many Requests<br/>ProblemDetail"])
 
     REQ --> F1 --> F2 --> F3 --> CHECK
+    F2 -.->|bucket empty| LIM
     CHECK -- public --> PUBLIC --> CTRL
     CHECK -- protected --> PROTECTED --> VALID
     VALID -- yes --> CTRL
-    VALID -- no/expired --> ERR
+    VALID -- "no, expired or revoked" --> ERR
 ```
+
+- **`SecurityHeadersFilter`** is the only owner of response headers (Spring's own header
+  management is disabled). The CSP is `default-src 'self'`, `style-src 'self'
+  'nonce-<per request>'`, `img-src 'self' blob:`, `object-src 'none'` and `connect-src 'self'
+  https://api.github.com`. The nonce is for the style tag that Radix dialogs inject when they
+  lock scrolling: `SpaController` serves `index.html` itself and replaces `__CSP_NONCE__` in
+  its `csp-nonce` meta tag. Scripts get no nonce. `blob:` images are for the document viewer
+  (section 10), and the GitHub entry is for the manual update check.
+- **`RateLimitFilter`** counts every POST to the login path, and to the code-gated paths
+  (reveal, export, document open and download). Document restore takes no code and is not
+  limited here. Capacities can be changed with `kavach.ratelimit.login.capacity` (default 5)
+  and `kavach.ratelimit.otp.capacity` (default 10). The per-user failed-code limit in
+  `TotpService` is separate (section 3).
+- **`JwtAuthFilter`** reads only this profile's cookie (section 11). A token that is invalid
+  or expired is ignored, so the request continues as anonymous. A valid token whose `sid` is
+  not the current unlock is also ignored and its cookie is cleared. A valid token
+  authenticates the request, and the filter re-issues the cookie so it expires after 10
+  minutes of inactivity, not 10 minutes after login.
+- **Authorisation** is in `SecurityConfig`: the four `/api/auth` paths above are public;
+  `/api/**` otherwise needs authentication, including `/api/auth/change-password` and
+  `/api/auth/totp/*`. Anything outside `/api` is public (static files and the SPA routes).
+- CSRF protection is off because the cookie is `SameSite=Strict`. Errors, including the 401
+  from the filter chain, are RFC 7807 `ProblemDetail` bodies (`GlobalExceptionHandler` for
+  controller errors).
 
 ---
 
-## 6. Design Patterns — Interaction Map
+## 6. Design Patterns - Interaction Map
 
 ```mermaid
 flowchart TD
-    subgraph Frontend["Frontend Patterns"]
-        CP["Container / Presentational\nCredentialListContainer → CredentialListView"]
-        CH["Custom Hooks\nuseInactivityWatcher\nuseOtpFlow · useClipboard"]
-        CC2["Compound Components\nOtpModal.Trigger\nOtpModal.Content · OtpModal.Timer"]
-        OBS_FE["Observer\nInactivityWatcher → Zustand store"]
+    subgraph Frontend["Frontend patterns"]
+        SCR["Screens fetch, components render<br/>screens/ and hooks own TanStack Query calls<br/>components/ui holds presentational pieces"]
+        CH["Custom hooks<br/>useInactivityWatcher, useClipboard,<br/>usePasswordGenerator, useDocumentAccess,<br/>useVaultHealth, useVaultAttention"]
+        DLG["Compound Radix parts<br/>components/ui/Dialog.tsx:<br/>Dialog, DialogTrigger, DialogContent,<br/>DialogTitle, DialogClose<br/>used by OtpModal and the item dialogs"]
+        OBS_FE["Observer<br/>useInactivityWatcher listens to input events<br/>and updates the Zustand store"]
+        REVEAL["Reveal code flow<br/>OtpModal + useOtpFlow<br/>(names are historical: they take an authenticator code)"]
     end
 
-    subgraph Backend["Backend Patterns"]
-        FAC["Facade\nEncryptionService\nhides KDS + AES-GCM primitives"]
-        SL["Service Layer\nbusiness logic only in @Service\ncontrollers delegate immediately"]
-        REP["Repository\nall DB access via\nSpring Data JPA repos"]
-        FACT["Factory\nOtpFactory\ncreates OtpEntry objects"]
-        STRAT["Strategy\nNotificationStrategy\nEmail → TOTP (Phase 10)"]
-        OBS_BE["Observer (Spring Events)\nCredentialAccessedEvent\n→ AuditLogListener → DB"]
-        COC["Chain of Responsibility\nSecurity Filter Chain\nSecurityHeaders → RateLimit → JWT"]
-        BUILD["Builder\nLombok @Builder\nall DTOs + request/response"]
-        NULL["Null Object\nAnonymousKavachSession\nsafe no-ops when unlocked"]
+    subgraph Backend["Backend patterns"]
+        FAC["Facade<br/>EncryptionService<br/>hides Cipher and AES-GCM details"]
+        SL["Service layer<br/>business logic only in @Service<br/>controllers delegate immediately"]
+        REP["Repository<br/>all DB access via<br/>Spring Data JPA repositories"]
+        TOTPS["Strategy / adapter<br/>TotpProvider interface<br/>SamstevensTotpProvider"]
+        OBS_BE["Observer (Spring events)<br/>AuditEvent with an AuditAction<br/>to AuditLogListener to audit_log"]
+        COC["Chain of Responsibility<br/>SecurityHeaders, RateLimit, JwtAuth"]
+        BUILD["Builder<br/>Lombok @Builder on entities and DTOs"]
+        MAP["Mapper<br/>MapStruct CredentialMapper, AuditLogMapper"]
+        LOCK["Read / write lock<br/>MasterKeyLock<br/>password change vs. writes"]
     end
 
-    CP --> CH
+    subgraph Legacy["Legacy, not used by any current flow"]
+        L1["NotificationStrategy<br/>EmailNotificationStrategy<br/>LoggingNotificationStrategy"]
+        L2["OtpFactory, OtpStore, OtpEntry<br/>(email one-time codes)"]
+    end
+
+    SCR --> CH
     CH --> OBS_FE
-    CP -->|TanStack Query| SL
+    SCR -->|TanStack Query| SL
+    REVEAL --> SL
     SL --> FAC
-    SL --> FACT
-    SL --> STRAT
+    SL --> TOTPS
     SL --> OBS_BE
     SL --> REP
-    FAC --> REP
+    SL --> LOCK
     COC --> SL
 ```
 
+Two things worth knowing when reading the `otp` package:
+
+- `OtpController` and `OtpService` are live. They serve `POST /api/credentials/{id}/reveal`
+  and call `TotpService`. Only the names are from the email-code era.
+- The `notification` package, `OtpFactory`, `OtpStore` and `OtpEntry` are left over from
+  that era: nothing in the main source calls them, and the email strategy is only created
+  when `spring.mail.host` is set, which no shipped configuration does. They are slated for
+  removal in their own change.
+
 ---
 
-## 7. Data Flow — Add Credential
+## 7. Data Flow - Add Credential
 
 ```mermaid
 flowchart TD
-    User(["User\nenters credential"])
-    ZOD["Zod Schema\nfrontend validation"]
-    API["POST /api/credentials\nBean Validation @Valid"]
-    CS["CredentialService"]
-    SKS["SessionKeyStore\ngetKey → Master Key"]
-    ES["EncryptionService"]
+    User(["User<br/>enters credential"])
+    ZOD["Zod schema<br/>frontend validation"]
+    API["POST /api/credentials<br/>filter chain, then Bean Validation @Valid"]
+    CS["CredentialService.create"]
+    LOCKR["MasterKeyLock read lock<br/>taken BEFORE the transaction opens"]
+    TX["Transaction (TransactionTemplate)"]
 
-    subgraph Encryption["Encryption Steps"]
-        GEN_DEK["Generate random DEK\nSecureRandom"]
-        ENC_PW["AES-256-GCM\nencrypt password\nwith DEK + IV₂"]
-        ENC_DEK["AES-256-GCM\nencrypt DEK\nwith Master Key + IV₁"]
+    subgraph Encryption["Encryption steps (saveNew)"]
+        GEN_DEK["Generate random DEK"]
+        ENC_PW["AES-256-GCM<br/>encrypt password with the DEK"]
+        ENC_DET["AES-256-GCM<br/>seal title, username, URL, notes, tags<br/>as one JSON blob with the DEK"]
+        ENC_DEK["AES-256-GCM<br/>wrap the DEK with the master key<br/>(from SessionKeyStore)"]
+        MAC["Title key (made and wrapped on first use)<br/>title_mac = HMAC-SHA256(title key, title)"]
     end
 
-    MAP["MapStruct\nDTO → Entity"]
-    DB["SQLite\ncredential row"]
-    PUB["EventPublisher\nCredentialCreatedEvent"]
-    AUDIT["audit_log\nCREATE event"]
+    DB["SQLite<br/>INSERT credential row<br/>unique index on user_id + title_mac"]
+    DUP(["409 Conflict<br/>duplicate title (rolled back)"])
+    PUB["EventPublisher<br/>AuditEvent CREATE"]
+    AUDIT["AuditLogListener<br/>INSERT audit_log"]
+    MAP["MapStruct<br/>Entity + details to DTO"]
+    OUT(["201 Created<br/>CredentialSummaryDto + Location"])
 
-    User --> ZOD
-    ZOD --> API
-    API --> CS
-    CS --> SKS
-    SKS --> ES
-    ES --> GEN_DEK
-    GEN_DEK --> ENC_PW
-    ENC_PW --> ENC_DEK
-    ENC_DEK --> MAP
-    MAP --> DB
-    CS --> PUB
-    PUB --> AUDIT
+    User --> ZOD --> API --> CS --> LOCKR --> TX
+    TX --> GEN_DEK --> ENC_PW --> ENC_DET --> ENC_DEK --> MAC --> DB
+    DB -->|unique violation| DUP
+    DB --> PUB --> AUDIT
+    AUDIT --> MAP --> OUT
 ```
+
+- The password, DEK and title key buffers are zeroed in a `finally` block.
+- `AuditLogListener` is a plain `@EventListener`, so the audit row is written on the same
+  thread, inside the transaction. Only the backup methods are `@Async`.
+- Notes use `POST /api/credentials/notes` and the same steps, with the note body in place of
+  the password. CSV and export-file imports call the same save routine.
+- The master-key read lock is held until the transaction has committed, so a password change
+  cannot wrap this DEK under a key that is about to be replaced (section 4).
 
 ---
 
@@ -398,7 +556,7 @@ placeholder title so it cannot hide the rest of the list; it can only be deleted
 
 **Backup mirror.** A backup (startup when a destination is set, or "Back up now") does a
 `VACUUM INTO` snapshot to `kavach-backup-<yyyyMMdd-HHmmss>.db.part`, copies every `.kvdoc`
-that snapshot references into `<destination>/kavach-documents/` (only if absent or of a
+that snapshot references into `<destination>/<profile>/kavach-documents/` (only if absent or of a
 different size), then renames the snapshot into place and keeps the newest 5. A live file
 that is missing is counted (`documentsMissing`) and its older mirror copy is kept. A mirror
 file is pruned only when none of the 5 kept databases and not the live database references

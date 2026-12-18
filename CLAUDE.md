@@ -181,19 +181,22 @@ DEK + IV₂ → AES-256-GCM → encrypts actual password (stored in DB)
 - The JWT carries a per-unlock session id (`sid`) checked against `SessionKeyStore` by `JwtAuthFilter`; lock, logout and restart revoke it immediately (the filter then clears the cookie), and master-password change keeps it. One active unlock at a time: a new login invalidates tokens from earlier logins.
 - Algorithm pinned to `HS256` via JJWT explicit selection.
 - Spring Security filter chain: `SecurityHeadersFilter` → `RateLimitFilter` (Bucket4j) → `JwtAuthFilter` → controller.
-- Public routes: `/api/auth/**`. Everything else under `/api/**` requires a valid JWT.
-- Account lockout: 5 failed login attempts → 15-min cooldown (Bucket4j, in-memory).
+- Public routes: `/api/auth/login`, `/register`, `/logout`, `/status` (plus Swagger). Everything
+  else under `/api/**`, including `/api/auth/totp/*` and change-password, requires a valid JWT.
+- Login rate limit: 5 login POSTs per IP per 15 minutes, counted whether or not they succeed
+  (`RateLimitFilter`, Bucket4j, in-memory; `kavach.ratelimit.login.capacity`). Code-gated POSTs
+  (reveal, export, document content/download): 10 per IP per minute.
 
 ### TOTP Reveal Flow
 
-1. User sets up TOTP during the setup wizard: `POST /api/totp/setup` returns a QR code URI; `POST /api/totp/confirm` validates the first code and stores the encrypted TOTP secret on `vault_user.totp_secret_encrypted`.
+1. User sets up TOTP during the setup wizard: `POST /api/auth/totp/setup` returns a QR code URI; `POST /api/auth/totp/confirm` validates the first code and stores the encrypted TOTP secret on `vault_user.totp_secret_encrypted`.
 2. `POST /api/credentials/{id}/reveal` — user submits the current 6-digit TOTP code from their authenticator app; `TotpService.isValidCode()` decrypts the stored secret and validates via the samstevens TOTP library (30-second window); on success, decrypts and returns the password.
 3. Frontend auto-vanishes the password after 60s; clipboard auto-clears after 30s.
 4. Codes are single-use: a code is accepted only if its time step is newer than the last accepted one for that user (`TotpService`, in memory). A per-user failed-code limit also applies (5 failures in 5 minutes -> 429 until the window passes), on top of the per-IP filter limit.
 
 ### Audit Logging
 
-Uses Spring's `ApplicationEventPublisher` (Observer pattern). Services publish events (`CredentialAccessedEvent`, `CredentialCreatedEvent`, etc.); `AuditLogListener` writes to `audit_log` asynchronously. Never inline audit writes in service methods.
+Uses Spring's `ApplicationEventPublisher` (Observer pattern). Services publish one event type, `AuditEvent` carrying an `AuditAction`; `AuditLogListener` (a plain `@EventListener`, not async) writes to `audit_log` inside the caller's transaction. Never inline audit writes in service methods.
 
 ### Frontend State
 
@@ -213,18 +216,17 @@ TanStack Query handles all API server state (caching, loading, error, background
 | Repository | All DB access via Spring Data JPA repos |
 | Service Layer | Business logic only in `@Service`; controllers delegate immediately |
 | Facade | `EncryptionService` hides raw crypto APIs |
-| Strategy | `NotificationStrategy` interface → `EmailNotificationStrategy` (extensible for future notification types) |
+| Strategy | `TotpProvider` behind `TotpService` (the old `NotificationStrategy` / email classes are unused legacy, roadmap item 3) |
 | Observer | Spring `ApplicationEventPublisher` for audit events |
 | Builder | All DTOs use Lombok `@Builder` |
-| Null Object | `AnonymousKavachSession` implements `KavachSession` with no-ops; eliminates null checks |
 
 ### Frontend
 
 | Pattern | Application |
 |---------|-------------|
-| Container/Presentational | Data-fetching containers + pure rendering views |
+| Container/Presentational | Screens fetch with TanStack Query and pass data to presentational components (no `*Container` / `*View` naming) |
 | Custom Hooks | `useInactivityWatcher`, `useOtpFlow`, `useClipboard`, `usePasswordGenerator` |
-| Compound Components | `OtpModal.Trigger`, `OtpModal.Content`, `OtpModal.Timer` |
+| Composition | Radix-based parts in `components/ui/Dialog.tsx`; `OtpModal` is one component built on them |
 
 ### API Error Responses
 
@@ -246,7 +248,7 @@ Encrypted document files live beside the database in
 `<destination>/<profile>/kavach-documents/`. See docs/ARCHITECTURE.md s10, docs/ENCRYPTION.md and
 docs/BACKUP.md (full-restore procedure).
 
-SMTP credentials and port config live in `app_config` (encrypted with master key), **not** in `application.properties`.
+`app_config` exists (entity, repository, Liquibase table) but no code reads or writes it; the SMTP settings it was meant for were never wired up.
 
 ## Security Constraints
 
@@ -540,10 +542,16 @@ Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. 
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 3. Possibly dead email-OTP code
-`otp/` backend package, OtpService/OtpController, `OtpModal.tsx`, `useOtpFlow.ts` still
-exist alongside `totp/` since the reveal flow moved to TOTP in v1.2.0, carrying an SMTP
-dependency. Check reachability, then remove in its own PR.
+### 3. Dead email-OTP code (partly) -- and zeroing on the reveal path
+Checked 2026-12-17. NOT all of `otp/` is dead: `OtpController` serves
+`POST /api/credentials/{id}/reveal` and `OtpService.reveal` calls `TotpService`; `OtpModal.tsx`
+and `useOtpFlow.ts` are live and take an authenticator code (historical names only). Dead:
+`OtpFactory`, `OtpStore`, `OtpEntry`, the `notification/` package (email strategy only built
+when `spring.mail.host` is set, which nothing sets), the unreferenced `OtpRateLimitException`
+handler, `spring-boot-starter-mail`, and `app_config`. Check tests before removing; consider
+renaming the live classes to `Reveal*` in the same PR.
+Separate fix: `OtpService.reveal` never zeroes the DEK or the plaintext `byte[]` and returns a
+`String` (breaks the zero-after-use rule).
 
 ### 4. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
