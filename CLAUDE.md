@@ -282,7 +282,7 @@ Every phase ships with its tests. No deferred testing. Backend: JUnit 5 + Mockit
 
 ## Completed Features
 
-Current release: **v1.9.1**.
+Current release: **v1.9.2**.
 
 ### Released in v1.0.0 - v1.1.0
 
@@ -502,6 +502,16 @@ the vault that made it, until the next master-password change. Design:
   `#0A0A0A`, raised `#121212`, neutral grey borders; light mode unchanged (owner tried bright
   white and kept ivory). Landing page and dark README screenshots match.
 - Docs: running the jar on Windows with Smart App Control (#85).
+
+### Released in v1.9.2
+
+- **Address `https://kavach.localhost:<port>`** (#90) -- browser, tray and second launch open it
+  (`BrowserOpener`); browsers resolve `*.localhost` to loopback. The certificate gains SANs
+  (kavach.localhost, localhost, 127.0.0.1, ::1); an old CN-only cert is renewed once at startup,
+  keeping `tls.key`. Upgraders see the certificate warning once more, and browser-side settings
+  (remembered username, colour mode, expiry reminders) start fresh on the new origin.
+- **Reveal zeroes its secrets** (#89) -- `OtpService.reveal` zeroes the DEK and plaintext bytes and
+  holds the `MasterKeyLock` read lock.
 
 ## Planned Features (in priority order)
 
