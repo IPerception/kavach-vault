@@ -1,6 +1,7 @@
 package com.kavach.otp;
 
 import com.kavach.crypto.EncryptionService;
+import com.kavach.crypto.MasterKeyLock;
 import com.kavach.crypto.SessionKeyStore;
 import com.kavach.domain.AuditAction;
 import com.kavach.domain.Credential;
@@ -24,6 +25,10 @@ import javax.crypto.spec.SecretKeySpec;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Lock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -45,6 +50,7 @@ class OtpServiceTest {
     private VaultUser testUser;
     private Credential testCredential;
     private SecretKey masterKey;
+    private MasterKeyLock masterKeyLock;
 
     private static final byte[] MASTER_KEY_BYTES = new byte[32];
     private static final byte[] DEK_BYTES;
@@ -56,8 +62,9 @@ class OtpServiceTest {
 
     @BeforeEach
     void setUp() {
+        masterKeyLock = new MasterKeyLock();
         otpService = new OtpService(credentialRepository, userRepository, totpService,
-                encryptionService, sessionKeyStore, eventPublisher);
+                encryptionService, sessionKeyStore, eventPublisher, masterKeyLock);
 
         testUser = VaultUser.builder()
                 .id(1L).username("alice").email("alice@example.com")
@@ -141,5 +148,81 @@ class OtpServiceTest {
         AuditEvent event = (AuditEvent) captor.getValue();
         assertThat(event.action()).isEqualTo(AuditAction.VIEW);
         assertThat(event.user()).isEqualTo(testUser);
+    }
+
+    // ---- secrets are zeroed, and the master key cannot change under a reveal ----
+
+    @Test
+    void reveal_zeroesDekAndPlaintextAfterSuccess() {
+        SecretKey dekKey = new SecretKeySpec(DEK_BYTES, "AES");
+        byte[] dek = DEK_BYTES.clone();
+        byte[] plaintext = "secret".getBytes();
+        stubValidReveal(dekKey);
+        when(encryptionService.decrypt(any(byte[].class), eq(masterKey))).thenReturn(dek);
+        when(encryptionService.decrypt(any(byte[].class), eq(dekKey))).thenReturn(plaintext);
+
+        String result = otpService.reveal(1L, "123456", "alice");
+
+        assertThat(result).isEqualTo("secret");
+        assertThat(dek).containsOnly((byte) 0);
+        assertThat(plaintext).containsOnly((byte) 0);
+    }
+
+    @Test
+    void reveal_zeroesDekWhenPasswordDecryptFails() {
+        SecretKey dekKey = new SecretKeySpec(DEK_BYTES, "AES");
+        byte[] dek = DEK_BYTES.clone();
+        stubValidReveal(dekKey);
+        when(encryptionService.decrypt(any(byte[].class), eq(masterKey))).thenReturn(dek);
+        when(encryptionService.decrypt(any(byte[].class), eq(dekKey)))
+                .thenThrow(new IllegalStateException("tag mismatch"));
+
+        assertThatThrownBy(() -> otpService.reveal(1L, "123456", "alice"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(dek).containsOnly((byte) 0);
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void reveal_waitsWhileAPasswordChangeHoldsTheWriteLock() throws Exception {
+        SecretKey dekKey = new SecretKeySpec(DEK_BYTES, "AES");
+        stubValidReveal(dekKey);
+        when(encryptionService.decrypt(any(byte[].class), eq(masterKey))).thenReturn(DEK_BYTES.clone());
+        when(encryptionService.decrypt(any(byte[].class), eq(dekKey))).thenReturn("secret".getBytes());
+
+        Lock writeLock = masterKeyLock.writeLock();
+        writeLock.lock();
+        CompletableFuture<String> reveal;
+        try {
+            reveal = CompletableFuture.supplyAsync(() -> otpService.reveal(1L, "123456", "alice"));
+            assertThatThrownBy(() -> reveal.get(300, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(TimeoutException.class);
+            verify(credentialRepository, never()).findById(any());
+        } finally {
+            writeLock.unlock();
+        }
+        assertThat(reveal.get(5, TimeUnit.SECONDS)).isEqualTo("secret");
+    }
+
+    @Test
+    void reveal_releasesTheLockAfterARejectedCode() {
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
+        when(credentialRepository.findById(1L)).thenReturn(Optional.of(testCredential));
+        when(totpService.isValidCode("000000", "alice")).thenReturn(false);
+
+        assertThatThrownBy(() -> otpService.reveal(1L, "000000", "alice"))
+                .isInstanceOf(InvalidOtpException.class);
+
+        Lock writeLock = masterKeyLock.writeLock();
+        assertThat(writeLock.tryLock()).isTrue();
+        writeLock.unlock();
+    }
+
+    private void stubValidReveal(SecretKey dekKey) {
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(testUser));
+        when(credentialRepository.findById(1L)).thenReturn(Optional.of(testCredential));
+        when(totpService.isValidCode("123456", "alice")).thenReturn(true);
+        when(sessionKeyStore.getKey()).thenReturn(masterKey);
+        when(encryptionService.bytesToKey(any(byte[].class))).thenReturn(dekKey);
     }
 }

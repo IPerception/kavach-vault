@@ -542,7 +542,7 @@ Logback) -- they carried ~40 open advisories with zero alerts until 2026-11-23. 
 `dependency-check-maven` as a CI job (NVD API key as a secret, fail on CVSS >= 7, tracked
 suppression file). Until then, check with OSV against `mvn dependency:tree`.
 
-### 3. Dead email-OTP code (partly) -- and zeroing on the reveal path
+### 3. Dead email-OTP code (partly)
 Checked 2026-12-17. NOT all of `otp/` is dead: `OtpController` serves
 `POST /api/credentials/{id}/reveal` and `OtpService.reveal` calls `TotpService`; `OtpModal.tsx`
 and `useOtpFlow.ts` are live and take an authenticator code (historical names only). Dead:
@@ -550,8 +550,6 @@ and `useOtpFlow.ts` are live and take an authenticator code (historical names on
 when `spring.mail.host` is set, which nothing sets), the unreferenced `OtpRateLimitException`
 handler, `spring-boot-starter-mail`, and `app_config`. Check tests before removing; consider
 renaming the live classes to `Reveal*` in the same PR.
-Separate fix: `OtpService.reveal` never zeroes the DEK or the plaintext `byte[]` and returns a
-`String` (breaks the zero-after-use rule).
 
 ### 4. Browser Extension
 Autofill in browser login forms. Treated as v2.0 scope: roughly 2-3 weeks standalone, and
