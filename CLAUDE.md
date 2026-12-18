@@ -62,7 +62,10 @@ experience (`com.kavach.desktop`): `main()` takes an OS file lock on `<data dir>
 (`InstanceLock`) so only one Kavach runs per data directory (one process per profile); a second launch reads `kavach.port`,
 opens the browser there and exits 0 without starting Spring (if the first instance is still
 starting it waits up to 30 s for the port file, then exits 1). The browser is opened at
-`https://localhost:<port>` (the cert's name); `kavach.port` keeps `127.0.0.1` for scripts.
+`https://kavach.localhost:<port>` (browsers resolve `*.localhost` to loopback); the cert's CN is
+`kavach.localhost` and its SANs are kavach.localhost, localhost, 127.0.0.1, ::1; an old CN-only
+cert is renewed once at startup (`CertificateService`, keeping `tls.key`). `kavach.port` keeps
+`127.0.0.1` for scripts.
 Task Manager shows two `Kavach.exe` processes per running Kavach: the jpackage launcher and
 its child JVM, which is the one listening. Once the server is listening, `DesktopIntegration` opens the default browser and
 adds a system tray icon (Open Kavach / Lock vault / Switch profile... / Exit, tooltip

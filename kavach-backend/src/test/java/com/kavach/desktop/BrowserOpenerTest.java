@@ -17,7 +17,7 @@ class BrowserOpenerTest {
         BrowserOpener opener = new BrowserOpener(true, uri -> opened.add(uri));
 
         assertThat(opener.open("https://127.0.0.1:8080")).isTrue();
-        assertThat(opened).containsExactly(URI.create("https://localhost:8080"));
+        assertThat(opened).containsExactly(URI.create("https://kavach.localhost:8080"));
     }
 
     @Test
@@ -45,9 +45,9 @@ class BrowserOpenerTest {
     }
 
     @Test
-    void showsLocalhostToTheUserButLeavesOtherHostsAlone() {
-        assertThat(BrowserOpener.forBrowser("https://127.0.0.1:8090")).isEqualTo("https://localhost:8090");
-        assertThat(BrowserOpener.forBrowser("http://127.0.0.1:8080/x")).isEqualTo("http://localhost:8080/x");
+    void showsKavachLocalhostToTheUserButLeavesOtherHostsAlone() {
+        assertThat(BrowserOpener.forBrowser("https://127.0.0.1:8090")).isEqualTo("https://kavach.localhost:8090");
+        assertThat(BrowserOpener.forBrowser("http://127.0.0.1:8080/x")).isEqualTo("http://kavach.localhost:8080/x");
         assertThat(BrowserOpener.forBrowser("https://127.0.0.10:8080")).isEqualTo("https://127.0.0.10:8080");
         assertThat(BrowserOpener.forBrowser("https://localhost:8080")).isEqualTo("https://localhost:8080");
     }

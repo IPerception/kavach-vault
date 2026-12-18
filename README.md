@@ -70,16 +70,18 @@ java -jar kavach-backend/target/kavach.jar
 ```
 
 Kavach asks which profile to open (see [Profiles](#profiles)), then opens your browser at its
-address (`https://localhost:8080` for the first profile; other profiles use 8090, 8100 ... up
+address (`https://kavach.localhost:8080` for the first profile; other profiles use 8090, 8100 ... up
 to 8190). Where there is no desktop it stays quiet and does not show the picker, so pass
 `--profile=<name>` or `--new-profile=<name>` and open the printed address by hand. Running it
 again for the same profile reopens the browser instead of starting a second copy. The
 current address is in `kavach.port` in the profile's folder.
 
 > **First launch only:** the browser will show a "Your connection is not private" warning because
-> Kavach uses a self-signed certificate for localhost HTTPS. Click **Advanced** then
-> **Proceed to localhost** to continue. You will not see this warning again in the same browser
-> session, and the cert is reused on every subsequent startup.
+> Kavach uses a self-signed certificate for HTTPS on your own computer. Click **Advanced** then
+> **Proceed to kavach.localhost** to continue. You will not see this warning again in the same
+> browser session, and the cert is reused on every subsequent startup. If you are upgrading, you
+> will see the warning once more, because the certificate is renewed to include the new name.
+> `https://localhost:<port>` still works too.
 
 **Option 3 — Dev mode**
 
@@ -127,7 +129,7 @@ Each profile's database and config live in its own folder, `~/.kavach/profiles/<
 | Linux    | `~/.kavach/profiles/<name>/kavach.db`           |
 
 Encrypted documents are stored beside the database in `documents/` as `.kvdoc` files. The
-`~/.kavach` folder itself holds only the shared localhost certificate.
+`~/.kavach` folder itself holds only the shared TLS certificate.
 
 ### Profiles
 
